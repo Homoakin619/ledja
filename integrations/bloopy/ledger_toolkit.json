@@ -1,0 +1,237 @@
+{
+  "identifier": "ledger",
+  "config": [
+    {
+      "id": null,
+      "name": "get_financial_overview",
+      "description": "The user's financial snapshot: income, spending, savings and savings rate; a 0-100 health score with its parts; cash runway; the top spending categories; 50/30/20 split; budgets; loans; bank charges; and ranked recommendations with estimated monthly impact. Start here for any 'how am I doing' question. period='all' covers the whole history (lifetime totals plus the average month).",
+      "url": "https://ledger-api.example.com",
+      "path": "/agent/v1/tools/get_financial_overview",
+      "method": "POST",
+      "parameters": {
+        "period": {
+          "type": "string",
+          "description": "'month' analyses one calendar month; 'all' analyses the user's whole history. One of: month, all. Use \"month\" unless the question needs otherwise.",
+          "required": true
+        },
+        "month": {
+          "type": "string",
+          "description": "Calendar month as YYYY-MM, e.g. 2026-09. Defaults to the current month. Send \"any\" for the current month.",
+          "required": true
+        }
+      },
+      "headers": {
+        "x-api-key": "{{LEDGER_TOOLS_API_KEY}}",
+        "x-ledger-user": "{{ledger_user_ref}}",
+        "content-type": "application/json"
+      },
+      "body": null
+    },
+    {
+      "id": null,
+      "name": "get_spending_breakdown",
+      "description": "Spending per category with share of total, change against the user's usual (3-month average in month mode; recent vs long-run average in 'all' mode), need/want bucket, plus the top merchants and payees. Use it to answer 'what is eating my money' or to compare categories.",
+      "url": "https://ledger-api.example.com",
+      "path": "/agent/v1/tools/get_spending_breakdown",
+      "method": "POST",
+      "parameters": {
+        "period": {
+          "type": "string",
+          "description": "'month' analyses one calendar month; 'all' analyses the user's whole history. One of: month, all. Use \"month\" unless the question needs otherwise.",
+          "required": true
+        },
+        "month": {
+          "type": "string",
+          "description": "Calendar month as YYYY-MM, e.g. 2026-09. Defaults to the current month. Send \"any\" for the current month.",
+          "required": true
+        }
+      },
+      "headers": {
+        "x-api-key": "{{LEDGER_TOOLS_API_KEY}}",
+        "x-ledger-user": "{{ledger_user_ref}}",
+        "content-type": "application/json"
+      },
+      "body": null
+    },
+    {
+      "id": null,
+      "name": "get_cash_flow_trend",
+      "description": "Month-by-month income, spending, savings and what was left over. period='month' returns the last 12 months; 'all' returns every month of history.",
+      "url": "https://ledger-api.example.com",
+      "path": "/agent/v1/tools/get_cash_flow_trend",
+      "method": "POST",
+      "parameters": {
+        "period": {
+          "type": "string",
+          "description": "'month' analyses one calendar month; 'all' analyses the user's whole history. One of: month, all. Use \"month\" unless the question needs otherwise.",
+          "required": true
+        }
+      },
+      "headers": {
+        "x-api-key": "{{LEDGER_TOOLS_API_KEY}}",
+        "x-ledger-user": "{{ledger_user_ref}}",
+        "content-type": "application/json"
+      },
+      "body": null
+    },
+    {
+      "id": null,
+      "name": "list_accounts",
+      "description": "All bank accounts, wallets and cash pots with their current balance, currency, type and last activity date.",
+      "url": "https://ledger-api.example.com",
+      "path": "/agent/v1/tools/list_accounts",
+      "method": "POST",
+      "parameters": {},
+      "headers": {
+        "x-api-key": "{{LEDGER_TOOLS_API_KEY}}",
+        "x-ledger-user": "{{ledger_user_ref}}",
+        "content-type": "application/json"
+      },
+      "body": null
+    },
+    {
+      "id": null,
+      "name": "search_transactions",
+      "description": "Find transactions with filters: free-text search over narration/merchant/notes, account (name or id), category (name, id, or \"uncategorized\"), direction, date range and amount range. Returns newest first with totals for the whole match, paginated (max 50 per page).",
+      "url": "https://ledger-api.example.com",
+      "path": "/agent/v1/tools/search_transactions",
+      "method": "POST",
+      "parameters": {
+        "query": {
+          "type": "string",
+          "description": "Text to find in the narration, merchant, reference or notes Send \"any\" to match everything.",
+          "required": true
+        },
+        "account": {
+          "type": "string",
+          "description": "Account name, bank name, or id Send \"any\" for all accounts.",
+          "required": true
+        },
+        "category": {
+          "type": "string",
+          "description": "Category name (e.g. \"Eating Out\"), id, or \"uncategorized\" Send \"any\" for all categories.",
+          "required": true
+        },
+        "direction": {
+          "type": "string",
+          "description": "direction One of: INFLOW, OUTFLOW. Send \"any\" for money in and out.",
+          "required": true
+        },
+        "from": {
+          "type": "string",
+          "description": "Start date, YYYY-MM-DD Send \"any\" for no start date.",
+          "required": true
+        },
+        "to": {
+          "type": "string",
+          "description": "End date, YYYY-MM-DD Send \"any\" for no end date.",
+          "required": true
+        },
+        "minAmount": {
+          "type": "number",
+          "description": "minAmount Send 0 for no minimum.",
+          "required": true
+        },
+        "maxAmount": {
+          "type": "number",
+          "description": "maxAmount Send 0 for no maximum.",
+          "required": true
+        }
+      },
+      "headers": {
+        "x-api-key": "{{LEDGER_TOOLS_API_KEY}}",
+        "x-ledger-user": "{{ledger_user_ref}}",
+        "content-type": "application/json"
+      },
+      "body": null
+    },
+    {
+      "id": null,
+      "name": "get_merchant_summary",
+      "description": "How much the user has paid (or received from) a merchant or person, e.g. 'Bolt', 'Netflix', 'Shoprite': totals, count, average, first and last dates, category, and a month-by-month breakdown. Matches the cleaned merchant name, case-insensitively.",
+      "url": "https://ledger-api.example.com",
+      "path": "/agent/v1/tools/get_merchant_summary",
+      "method": "POST",
+      "parameters": {
+        "name": {
+          "type": "string",
+          "description": "Merchant or payee name, e.g. \"Bolt\"",
+          "required": true
+        }
+      },
+      "headers": {
+        "x-api-key": "{{LEDGER_TOOLS_API_KEY}}",
+        "x-ledger-user": "{{ledger_user_ref}}",
+        "content-type": "application/json"
+      },
+      "body": null
+    },
+    {
+      "id": null,
+      "name": "get_recurring_payments",
+      "description": "Subscriptions and standing payments detected from regular timing and stable amounts over the last 6 months: cadence, typical amount, monthly cost, next expected date, category, and whether the price recently went up.",
+      "url": "https://ledger-api.example.com",
+      "path": "/agent/v1/tools/get_recurring_payments",
+      "method": "POST",
+      "parameters": {},
+      "headers": {
+        "x-api-key": "{{LEDGER_TOOLS_API_KEY}}",
+        "x-ledger-user": "{{ledger_user_ref}}",
+        "content-type": "application/json"
+      },
+      "body": null
+    },
+    {
+      "id": null,
+      "name": "get_budgets",
+      "description": "Monthly budget status per category (limit, spent, remaining, projected month-end spend, status) plus suggested limits for categories without a budget, based on the 3-month average.",
+      "url": "https://ledger-api.example.com",
+      "path": "/agent/v1/tools/get_budgets",
+      "method": "POST",
+      "parameters": {
+        "month": {
+          "type": "string",
+          "description": "Calendar month as YYYY-MM, e.g. 2026-09. Defaults to the current month. Send \"any\" for the current month.",
+          "required": true
+        }
+      },
+      "headers": {
+        "x-api-key": "{{LEDGER_TOOLS_API_KEY}}",
+        "x-ledger-user": "{{ledger_user_ref}}",
+        "content-type": "application/json"
+      },
+      "body": null
+    },
+    {
+      "id": null,
+      "name": "list_categories",
+      "description": "The user's categories with their type (INCOME, EXPENSE, SAVINGS, TRANSFER, LOAN) and need/want bucket. Use the names with search_transactions.",
+      "url": "https://ledger-api.example.com",
+      "path": "/agent/v1/tools/list_categories",
+      "method": "POST",
+      "parameters": {},
+      "headers": {
+        "x-api-key": "{{LEDGER_TOOLS_API_KEY}}",
+        "x-ledger-user": "{{ledger_user_ref}}",
+        "content-type": "application/json"
+      },
+      "body": null
+    },
+    {
+      "id": null,
+      "name": "get_profile",
+      "description": "The user's name, base currency and today's date. Useful for greetings and date math.",
+      "url": "https://ledger-api.example.com",
+      "path": "/agent/v1/tools/get_profile",
+      "method": "POST",
+      "parameters": {},
+      "headers": {
+        "x-api-key": "{{LEDGER_TOOLS_API_KEY}}",
+        "x-ledger-user": "{{ledger_user_ref}}",
+        "content-type": "application/json"
+      },
+      "body": null
+    }
+  ],
+  "secrets": ""
+}

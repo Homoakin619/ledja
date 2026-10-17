@@ -1,0 +1,16 @@
+{
+  "name": "finance-tracker",
+  "private": true,
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=@ledger/api & npm run dev --workspace=@ledger/web",
+    "dev:worker": "cd apps/pdf-worker && uvicorn app:app --reload --port 8000",
+    "build": "npm run build --workspaces",
+    "test": "npm test --workspace=@ledger/api",
+    "db:seed": "npm run db:seed --workspace=@ledger/api",
+    "db:indexes": "npm run db:indexes --workspace=@ledger/api",
+    "db:migrate": "npm run db:migrate --workspace=@ledger/api"
+  }
+}

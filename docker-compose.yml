@@ -1,0 +1,27 @@
+# Optional local infrastructure. In production point MONGODB_URI at your Atlas cluster.
+services:
+  # mongo:
+  #   image: mongo:7
+  #   # Single-node replica set so multi-document transactions work locally, like on Atlas.
+  #   command: ["--replSet", "rs0", "--bind_ip_all"]
+  #   ports: ["27018:27017"]
+  #   volumes: [mongodata:/data/db]
+  #   healthcheck:
+  #     test: ["CMD", "mongosh", "--quiet", "--eval", "try { rs.status().ok } catch (e) { rs.initiate({_id:'rs0',members:[{_id:0,host:'localhost:27017'}]}).ok }"]
+  #     interval: 5s
+  #     retries: 20
+
+  # Catches every outgoing email (password resets) — UI at http://localhost:8025
+  mailpit:
+    image: axllent/mailpit:latest
+    ports: ["1025:1025", "8025:8025"]
+
+  pdf-worker:
+    build:
+      context: ./apps/pdf-worker
+    ports: ["8000:8000"]
+    # Optional: mount local files for hot reloading in dev
+    # volumes: ["./apps/pdf-worker:/app"]
+
+volumes:
+  mongodata:
