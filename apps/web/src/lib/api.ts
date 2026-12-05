@@ -9,6 +9,7 @@ export class ApiError extends Error {
     public code: string,
     message: string,
     public issues?: { path: string; message: string }[],
+    public data?: any,
   ) {
     super(message);
   }
@@ -74,7 +75,7 @@ export async function api<T>(path: string, opts: Options = {}, retried = false):
   }
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
-    throw new ApiError(res.status, data.error ?? 'ERROR', data.message ?? `Request failed (${res.status})`, data.issues);
+    throw new ApiError(res.status, data.error ?? data.status ?? 'ERROR', data.message ?? `Request failed (${res.status})`, data.issues, data);
   }
   if (opts.raw) return res as unknown as T;
   return res.status === 204 ? (undefined as T) : res.json();

@@ -1,13 +1,47 @@
 import clsx from 'clsx';
-import { ArrowLeftRight, Download, Filter, Plus, Receipt, Search, Sparkles, Trash2, X } from 'lucide-react';
+import {
+  ArrowDownLeft,
+  ArrowLeftRight,
+  ArrowUpRight,
+  Download,
+  Filter,
+  Layers,
+  Plus,
+  Receipt,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { CategoryOptions, TransactionModal, TransferModal } from '../components/forms';
-import { BankLogo, Button, Card, ConfirmDialog, Dot, Empty, ErrorNote, IconButton, Input, PageHeader, Pagination, Select, Skeleton, useToast } from '../components/ui';
+import { Money } from '../components/Money';
+import { RecategorizeRuleModal } from '../components/RecategorizeRuleModal';
+import { RulesStudioTable } from '../components/RulesStudioTable';
+import { TransactionRow } from '../components/TransactionRow';
+import {
+  Button,
+  Card,
+  ConfirmDialog,
+  Empty,
+  ErrorNote,
+  Input,
+  PageHeader,
+  Pagination,
+  Select,
+  Skeleton,
+  useToast,
+} from '../components/ui';
 import { api, download, qs } from '../lib/api';
 import { useAuth } from '../lib/auth';
-import { dateLabel, money, signedMoney } from '../lib/format';
-import { useAccounts, useCategories, useInvalidateMoney, useTransactions } from '../lib/queries';
+import { dateLabel } from '../lib/format';
+import {
+  useAccounts,
+  useCategories,
+  useInvalidateMoney,
+  useRules,
+  useTransactions,
+} from '../lib/queries';
 import type { Transaction } from '../lib/types';
 
 const FILTER_KEYS = ['q', 'accountId', 'categoryId', 'direction', 'from', 'to', 'counterparty'] as const;
@@ -42,28 +76,52 @@ export function Transactions() {
   const invalidate = useInvalidateMoney();
   const { data: accounts = [] } = useAccounts();
   const { data: categories = [] } = useCategories();
+  const { data: rules = [] } = useRules();
+
+  // Active Tab: 'ledger' | 'rules'
+  const [tab, setTab] = useState<'ledger' | 'rules'>('ledger');
+
   const [search, setSearch] = useState(params.get('q') ?? '');
   const debounced = useDebounced(search);
-  const [editing, setEditing] = useState<Transaction | null | 'new'>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const [editing, setEditing] = useState<Transaction | 'new' | null>(null);
+  const [recategorizing, setRecategorizing] = useState<Transaction | null>(null);
   const [transfer, setTransfer] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [confirmDelete, setConfirmDelete] = useState<'bulk' | Transaction | null>(null);
-  const [showFilters, setShowFilters] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState<Transaction | 'bulk' | null>(null);
+  const [showMobileFilters, setShowMobileFilters] = useState(false);
+
+  // Keyboard shortcut ⌘/ to focus search
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === '/') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
 
   useEffect(() => {
     const next = new URLSearchParams(params);
     if (debounced) next.set('q', debounced);
     else next.delete('q');
-    if ((params.get('q') ?? '') !== debounced) next.delete('page'); // new search starts at page 1
+    if ((params.get('q') ?? '') !== debounced) next.delete('page');
     if (next.toString() !== params.toString()) setParams(next, { replace: true });
   }, [debounced]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const filters = useMemo(() => Object.fromEntries(FILTER_KEYS.map((k) => [k, params.get(k) ?? undefined])), [params]);
+  const filters = useMemo(
+    () => Object.fromEntries(FILTER_KEYS.map((k) => [k, params.get(k) ?? undefined])),
+    [params]
+  );
+
   const setFilter = (k: string, v: string) => {
     const next = new URLSearchParams(params);
     if (v) next.set(k, v);
     else next.delete(k);
-    next.delete('page'); // any filter change starts at page 1
+    next.delete('page');
     setParams(next, { replace: true });
     setSelected(new Set());
   };
@@ -71,15 +129,16 @@ export function Transactions() {
   const page = Math.max(1, Math.floor(Number(params.get('page')) || 1));
   const pageSize = readPageSize(params);
   const listTop = useRef<HTMLDivElement>(null);
+
   const goToPage = (p: number, replace = false) => {
     const next = new URLSearchParams(params);
     if (p > 1) next.set('page', String(p));
     else next.delete('page');
-    // Page changes are real history entries, so Back returns to the previous page.
     setParams(next, { replace });
     setSelected(new Set());
     listTop.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
   };
+
   const changePageSize = (s: number) => {
     try {
       localStorage.setItem('ledger.pageSize', String(s));
@@ -92,51 +151,40 @@ export function Transactions() {
     setParams(next, { replace: true });
     setSelected(new Set());
   };
-  const activeFilters = FILTER_KEYS.filter((k) => k !== 'q' && params.get(k)).length;
 
+  const activeFilters = FILTER_KEYS.filter((k) => k !== 'q' && params.get(k)).length;
   const query = useTransactions(filters, page, pageSize);
   const rows = query.data?.transactions ?? [];
   const totals = query.data?.totals;
   const pagination = query.data?.pagination;
 
-  // Deleting the last rows of the last page (or a stale link) can leave us past the end.
   useEffect(() => {
-    if (pagination && !query.isPlaceholderData && page > pagination.totalPages) goToPage(pagination.totalPages, true);
+    if (pagination && !query.isPlaceholderData && page > pagination.totalPages) {
+      goToPage(pagination.totalPages, true);
+    }
   }, [pagination, page, query.isPlaceholderData]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const allOnPageSelected = rows.length > 0 && rows.every((t) => selected.has(t.id));
-  const toggleAllOnPage = () => setSelected(allOnPageSelected ? new Set() : new Set(rows.map((t) => t.id)));
-  const accountById = new Map(accounts.map((a) => [a.id, a]));
-  const currencyOf = (t: Transaction) => accountById.get(t.accountId)?.currency ?? user?.baseCurrency ?? 'NGN';
+  const toggleAllOnPage = () =>
+    setSelected(allOnPageSelected ? new Set() : new Set(rows.map((t) => t.id)));
 
-  const recategorize = async (t: Transaction, categoryId: string) => {
-    await api(`/transactions/${t.id}`, { method: 'PATCH', body: { categoryId: categoryId || null } });
-    await invalidate();
-    const cat = categories.find((c) => c.id === categoryId);
-    if (t.counterparty && cat) {
-      toast({
-        message: (
-          <>
-            Moved to {cat.name}. Do the same for every <strong>{t.counterparty}</strong> transaction?
-          </>
-        ),
-        action: {
-          label: 'Apply & remember',
-          onClick: async () => {
-            const r = await api<{ updated: number }>(`/transactions/${t.id}/categorize-similar`, { method: 'POST', body: { categoryId, createRule: true } });
-            await invalidate();
-            toast({ message: `Updated ${r.updated} transactions. Future ones will be categorised automatically.` });
-          },
-        },
-      });
-    }
-  };
+  const accountById = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
+  const currencyOf = (t: Transaction) =>
+    accountById.get(t.accountId)?.currency ?? user?.baseCurrency ?? 'NGN';
 
   const bulk = async (action: 'categorize' | 'delete', categoryId?: string) => {
-    const r = await api<{ count: number }>('/transactions/bulk', { method: 'POST', body: { ids: [...selected], action, categoryId: categoryId || null } });
+    const r = await api<{ count: number }>('/transactions/bulk', {
+      method: 'POST',
+      body: { ids: [...selected], action, categoryId: categoryId || null },
+    });
     setSelected(new Set());
     await invalidate();
-    toast({ message: action === 'delete' ? `Deleted ${r.count} transactions` : `Recategorised ${r.count} transactions` });
+    toast({
+      message:
+        action === 'delete'
+          ? `Deleted ${r.count} transactions`
+          : `Recategorised ${r.count} transactions`,
+    });
   };
 
   const removeOne = async (t: Transaction) => {
@@ -145,216 +193,472 @@ export function Transactions() {
     toast({ message: r.deleted > 1 ? 'Transfer deleted (both sides)' : 'Transaction deleted' });
   };
 
-  const toggle = (id: string) =>
-    setSelected((s) => {
-      const n = new Set(s);
-      if (n.has(id)) n.delete(id);
-      else n.add(id);
-      return n;
+  const toggleSelect = (id: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
     });
+  };
 
-  // Group rows by date for a statement-like reading rhythm.
-  const groups: [string, Transaction[]][] = [];
-  for (const t of rows) {
-    const last = groups[groups.length - 1];
-    if (last && last[0] === t.date) last[1].push(t);
-    else groups.push([t.date, [t]]);
-  }
+  // Group rows by date for a statement-like reading rhythm with daily net calculations
+  const groups: [string, Transaction[], number][] = useMemo(() => {
+    const result: [string, Transaction[], number][] = [];
+    for (const t of rows) {
+      const last = result[result.length - 1];
+      const delta = t.direction === 'INFLOW' ? t.amount : -t.amount;
+      if (last && last[0] === t.date) {
+        last[1].push(t);
+        last[2] += delta;
+      } else {
+        result.push([t.date, [t], delta]);
+      }
+    }
+    return result;
+  }, [rows]);
 
   return (
-    <div>
+    <div className="space-y-6">
+      {/* Page Header */}
       <PageHeader
         title="Transactions"
-        subtitle="Every inflow and outflow across your accounts, with the original narration."
+        subtitle="Every inflow and outflow across your accounts with merchant resolution and auto-rules."
         actions={
-          <>
-            <Button icon={<Download className="size-4" />} onClick={() => download(`/transactions/export${qs(filters)}`, 'transactions.csv')}>
-              Export
+          <div className="flex items-center gap-2">
+            <Button
+              icon={<Download className="size-4" />}
+              onClick={() => download(`/transactions/export${qs(filters)}`, 'transactions.csv')}
+            >
+              Export CSV
             </Button>
-            <Button icon={<ArrowLeftRight className="size-4" />} onClick={() => setTransfer(true)} disabled={accounts.length < 2}>
+            <Button
+              icon={<ArrowLeftRight className="size-4" />}
+              onClick={() => setTransfer(true)}
+              disabled={accounts.length < 2}
+            >
               Transfer
             </Button>
-            <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setEditing('new')}>
-              Add
+            <Button
+              variant="primary"
+              icon={<Plus className="size-4" />}
+              onClick={() => setEditing('new')}
+            >
+              Add Entry
             </Button>
-          </>
+          </div>
         }
       />
 
-      <Card bodyClassName="p-0">
-        {/* Filter bar */}
-        <div className="flex flex-col gap-3 border-b border-line p-4">
-          <div className="flex gap-2">
-            <div className="relative flex-1">
-              <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" />
-              <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search narration, merchant, reference or notes" className="pl-9" aria-label="Search transactions" />
-            </div>
-            <Button className="md:hidden" onClick={() => setShowFilters((s) => !s)} icon={<Filter className="size-4" />}>
-              {activeFilters || ''}
-            </Button>
-          </div>
-          <div className={clsx('grid gap-2 sm:grid-cols-2 md:grid-cols-5', !showFilters && 'hidden md:grid')}>
-            <Select aria-label="Account" value={filters.accountId ?? ''} onChange={(e) => setFilter('accountId', e.target.value)}>
-              <option value="">All accounts</option>
-              {accounts.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name} · {a.institution}
-                </option>
-              ))}
-            </Select>
-            <Select aria-label="Category" value={filters.categoryId ?? ''} onChange={(e) => setFilter('categoryId', e.target.value)}>
-              <option value="">All categories</option>
-              <option value="uncategorized">Uncategorised</option>
-              <CategoryOptions categories={categories} />
-            </Select>
-            <Select aria-label="Direction" value={filters.direction ?? ''} onChange={(e) => setFilter('direction', e.target.value)}>
-              <option value="">In & out</option>
-              <option value="INFLOW">Money in</option>
-              <option value="OUTFLOW">Money out</option>
-            </Select>
-            <Input type="date" aria-label="From date" value={filters.from ?? ''} onChange={(e) => setFilter('from', e.target.value)} />
-            <Input type="date" aria-label="To date" value={filters.to ?? ''} onChange={(e) => setFilter('to', e.target.value)} />
-          </div>
-          {(activeFilters > 0 || totals) && (
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-ink-2">
-              {totals && (
-                <>
-                  <span>
-                    <span className="tnum font-medium text-ink">{totals.count.toLocaleString()}</span> transactions
-                  </span>
-                  <span>
-                    In <span className="tnum font-medium text-good-text">{money(totals.inflow, user?.baseCurrency, { decimals: true })}</span>
-                  </span>
-                  <span>
-                    Out <span className="tnum font-medium text-ink">{money(totals.outflow, user?.baseCurrency, { decimals: true })}</span>
-                  </span>
-                </>
-              )}
-              {filters.counterparty && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-surface-2 px-2 py-0.5">
-                  {filters.counterparty}
-                  <button onClick={() => setFilter('counterparty', '')} aria-label="Clear merchant filter"><X className="size-3" /></button>
-                </span>
-              )}
-              {activeFilters > 0 && (
-                <button className="font-medium text-ink underline underline-offset-2" onClick={() => (setSearch(''), setParams({}, { replace: true }))}>
-                  Clear filters
-                </button>
-              )}
-            </div>
+      {/* Tabs Switcher: Ledger vs Rules Studio */}
+      <div className="flex items-center gap-3 border-b border-line pb-px">
+        <button
+          type="button"
+          onClick={() => setTab('ledger')}
+          className={clsx(
+            'flex items-center gap-2 pb-2 text-sm font-semibold transition-all border-b-2 -mb-px cursor-pointer',
+            tab === 'ledger'
+              ? 'border-brand text-brand'
+              : 'border-transparent text-ink-3 hover:text-ink'
           )}
-        </div>
+        >
+          <Receipt className="size-4" />
+          <span>Ledger</span>
+          {totals && (
+            <span className="rounded-full bg-surface-raised px-2 py-0.5 text-xs text-ink-2 font-mono">
+              {totals.count.toLocaleString()}
+            </span>
+          )}
+        </button>
 
-        {/* Bulk bar */}
-        {selected.size > 0 && (
-          <div className="sticky top-14 z-10 flex flex-wrap items-center gap-2 border-b border-line bg-surface-2 px-4 py-2.5 lg:top-0">
-            <span className="text-sm font-medium">{selected.size} selected</span>
-            <Select aria-label="Set category for selected" className="h-8 w-56 text-[13px]" value="" onChange={(e) => e.target.value && void bulk('categorize', e.target.value)}>
-              <option value="">Set category…</option>
-              <CategoryOptions categories={categories} />
-            </Select>
-            <Button size="sm" variant="ghost" icon={<Trash2 className="size-4" />} onClick={() => setConfirmDelete('bulk')}>
-              Delete
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>
-              Cancel
-            </Button>
-          </div>
-        )}
+        <button
+          type="button"
+          onClick={() => setTab('rules')}
+          className={clsx(
+            'flex items-center gap-2 pb-2 text-sm font-semibold transition-all border-b-2 -mb-px cursor-pointer',
+            tab === 'rules'
+              ? 'border-brand text-brand'
+              : 'border-transparent text-ink-3 hover:text-ink'
+          )}
+        >
+          <Layers className="size-4" />
+          <span>Rules Studio</span>
+          {rules.length > 0 && (
+            <span className="rounded-full bg-brand-subtle text-brand border border-brand/20 px-2 py-0.5 text-xs font-mono">
+              {rules.length}
+            </span>
+          )}
+        </button>
+      </div>
 
-        <div ref={listTop} className="scroll-mt-20" />
-        <ErrorNote error={query.error} />
-        {query.isLoading ? (
-          <div className="space-y-2 p-4">{Array.from({ length: 8 }, (_, i) => <Skeleton key={i} className="h-12" />)}</div>
-        ) : rows.length === 0 ? (
-          <Empty
-            icon={<Receipt className="size-8" />}
-            title={activeFilters || filters.q ? 'No transactions match these filters' : 'No transactions yet'}
-            body={activeFilters || filters.q ? 'Try widening the date range or clearing filters.' : 'Add one by hand, or import a CSV statement from your bank.'}
-          />
-        ) : (
-          <div className={clsx('transition-opacity', query.isPlaceholderData && 'pointer-events-none opacity-60')} aria-busy={query.isPlaceholderData}>
-            <label className="flex items-center gap-3 border-b border-line px-4 py-2 text-xs text-muted">
-              <input type="checkbox" className="size-4 accent-[var(--primary)]" checked={allOnPageSelected} onChange={toggleAllOnPage} aria-label="Select all on this page" />
-              Select all {rows.length} on this page
-            </label>
-            {groups.map(([date, txns]) => (
-              <div key={date}>
-                <div className="sticky top-14 z-[5] bg-surface/95 px-4 py-1.5 text-xs font-medium text-muted backdrop-blur lg:top-0">{dateLabel(date, true)}</div>
-                <ul className="divide-y divide-line">
-                  {txns.map((t) => {
-                    const acc = accountById.get(t.accountId);
-                    return (
-                      <li key={t.id} className={clsx('group grid grid-cols-[auto_auto_1fr_auto] items-center gap-x-3 px-4 py-2.5 hover:bg-surface-2/50 md:grid-cols-[auto_auto_minmax(0,1fr)_200px_140px_auto]', selected.has(t.id) && 'bg-surface-2/70')}>
-                        <input type="checkbox" className="size-4 accent-[var(--primary)] shrink-0" checked={selected.has(t.id)} onChange={() => toggle(t.id)} aria-label={`Select ${t.narration}`} />
-                        <BankLogo nameOrInstitution={t.counterparty || acc?.institution || t.narration} size="sm" />
-                        <button className="min-w-0 text-left" onClick={() => setEditing(t)}>
-                          <p className="truncate text-sm font-semibold text-ink">
-                            {t.counterparty ?? t.narration}
-                            {t.transferGroupId && <span className="ml-2 rounded-md bg-surface-2 px-1.5 py-0.5 text-[11px] font-medium text-ink-2">Transfer</span>}
-                          </p>
-                          <p className="truncate text-xs text-muted" title={t.narration}>
-                            <span className="inline-flex items-center gap-1 font-medium text-ink-2">
-                              {acc?.institution}
-                            </span>
-                            {' · '}
-                            {t.narration}
-                          </p>
-                        </button>
-                        <div className="col-span-4 col-start-2 row-start-2 mt-1 md:col-span-1 md:col-start-auto md:row-start-auto md:mt-0">
-                          <label className="relative flex items-center">
-                            <Dot color={t.category?.color ?? 'var(--axis)'} className="pointer-events-none absolute left-2.5 size-2" />
-                            <select
-                              aria-label="Category"
-                              value={t.categoryId ?? ''}
-                              onChange={(e) => void recategorize(t, e.target.value)}
-                              className={clsx('h-7 w-full truncate rounded-md bg-transparent pr-2 pl-6 text-[13px] hover:bg-surface-2 focus:ring-2 focus:ring-ink focus:outline-none', t.categoryId ? 'text-ink-2' : 'font-medium text-ink italic')}
-                            >
-                              <option value="">Uncategorised</option>
-                              <CategoryOptions categories={categories} direction={t.direction} />
-                            </select>
-                            {t.autoCategorized && t.categoryId && <Sparkles className="pointer-events-none ml-1 size-3 shrink-0 text-muted" aria-label="Auto-categorised" />}
-                          </label>
-                        </div>
-                        <span className={clsx('tnum col-start-4 row-start-1 text-right text-sm font-semibold md:col-start-auto md:row-start-auto', t.direction === 'INFLOW' ? 'text-good-text' : 'text-ink')}>{signedMoney(t.amount, t.direction, currencyOf(t))}</span>
-                        <IconButton label="Delete" className="hidden opacity-0 group-hover:opacity-100 focus:opacity-100 md:inline-flex" onClick={() => setConfirmDelete(t)}>
-                          <Trash2 className="size-4" />
-                        </IconButton>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            ))}
-            {pagination && (
-              <div className="border-t border-line px-4 py-3">
-                <Pagination
-                  page={pagination.page}
-                  pageSize={pagination.pageSize}
-                  total={pagination.total}
-                  onPage={goToPage}
-                  onPageSize={changePageSize}
-                  pageSizes={PAGE_SIZES}
-                  busy={query.isFetching}
+      {tab === 'rules' ? (
+        <RulesStudioTable />
+      ) : (
+        <Card bodyClassName="p-0 overflow-hidden">
+          {/* Glass Filter Bar */}
+          <div className="flex flex-col gap-3 border-b border-line bg-surface/80 backdrop-blur-md p-4">
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1">
+                <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-ink-3" />
+                <Input
+                  ref={searchInputRef}
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search merchant, narration, notes…"
+                  className="pl-9 pr-14 h-9.5 text-sm"
+                  aria-label="Search transactions"
                 />
+                <kbd className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 hidden sm:inline-flex items-center gap-0.5 rounded border border-line bg-surface-raised px-1.5 py-0.5 text-[10px] font-mono text-ink-3">
+                  ⌘/
+                </kbd>
+              </div>
+
+              <Button
+                className="md:hidden"
+                onClick={() => setShowMobileFilters((s) => !s)}
+                icon={<Filter className="size-4" />}
+              >
+                {activeFilters ? `Filters (${activeFilters})` : 'Filters'}
+              </Button>
+            </div>
+
+            {/* Filter controls row */}
+            <div
+              className={clsx(
+                'grid gap-2 sm:grid-cols-2 md:grid-cols-5 pt-1',
+                !showMobileFilters && 'hidden md:grid'
+              )}
+            >
+              {/* Account select */}
+              <Select
+                aria-label="Account"
+                value={filters.accountId ?? ''}
+                onChange={(e) => setFilter('accountId', e.target.value)}
+                className="h-9 text-xs"
+              >
+                <option value="">All Accounts</option>
+                {accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name} · {a.institution}
+                  </option>
+                ))}
+              </Select>
+
+              {/* Category select */}
+              <Select
+                aria-label="Category"
+                value={filters.categoryId ?? ''}
+                onChange={(e) => setFilter('categoryId', e.target.value)}
+                className="h-9 text-xs"
+              >
+                <option value="">All Categories</option>
+                <option value="uncategorized">Uncategorised</option>
+                <CategoryOptions categories={categories} />
+              </Select>
+
+              {/* Direction Segmented Control */}
+              <div className="inline-flex rounded-lg border border-line bg-surface-raised p-0.5 h-9 items-center">
+                <button
+                  type="button"
+                  onClick={() => setFilter('direction', '')}
+                  className={clsx(
+                    'flex-1 text-[11px] font-medium py-1 rounded transition-colors text-center cursor-pointer',
+                    !filters.direction
+                      ? 'bg-surface text-ink shadow-xs font-semibold'
+                      : 'text-ink-3 hover:text-ink'
+                  )}
+                >
+                  All
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFilter('direction', 'INFLOW')}
+                  className={clsx(
+                    'flex-1 text-[11px] font-medium py-1 rounded transition-colors text-center cursor-pointer flex items-center justify-center gap-1',
+                    filters.direction === 'INFLOW'
+                      ? 'bg-good/20 text-good-text font-semibold shadow-xs'
+                      : 'text-ink-3 hover:text-ink'
+                  )}
+                >
+                  <ArrowDownLeft className="size-3" />
+                  <span>In</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFilter('direction', 'OUTFLOW')}
+                  className={clsx(
+                    'flex-1 text-[11px] font-medium py-1 rounded transition-colors text-center cursor-pointer flex items-center justify-center gap-1',
+                    filters.direction === 'OUTFLOW'
+                      ? 'bg-surface text-ink font-semibold shadow-xs'
+                      : 'text-ink-3 hover:text-ink'
+                  )}
+                >
+                  <ArrowUpRight className="size-3" />
+                  <span>Out</span>
+                </button>
+              </div>
+
+              {/* Date pickers */}
+              <Input
+                type="date"
+                aria-label="From date"
+                value={filters.from ?? ''}
+                onChange={(e) => setFilter('from', e.target.value)}
+                className="h-9 text-xs"
+              />
+              <Input
+                type="date"
+                aria-label="To date"
+                value={filters.to ?? ''}
+                onChange={(e) => setFilter('to', e.target.value)}
+                className="h-9 text-xs"
+              />
+            </div>
+
+            {/* Filter Meta / Totals Bar */}
+            {(activeFilters > 0 || totals) && (
+              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pt-2 border-t border-line/60 text-xs">
+                {totals && (
+                  <div className="flex items-center gap-3 text-ink-3 flex-wrap">
+                    <span>
+                      <strong className="num text-ink font-semibold">
+                        {totals.count.toLocaleString()}
+                      </strong>{' '}
+                      records
+                    </span>
+                    <span>•</span>
+                    <span className="flex items-center gap-1">
+                      <span>Inflow:</span>
+                      <Money
+                        amount={totals.inflow}
+                        currency={user?.baseCurrency}
+                        size="sm"
+                        tone="positive"
+                        className="font-semibold"
+                      />
+                    </span>
+                    <span>•</span>
+                    <span className="flex items-center gap-1">
+                      <span>Outflow:</span>
+                      <Money
+                        amount={-totals.outflow}
+                        currency={user?.baseCurrency}
+                        size="sm"
+                        tone="neutral"
+                        className="font-semibold"
+                      />
+                    </span>
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2 ml-auto">
+                  {filters.counterparty && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-brand-subtle text-brand border border-brand/20 px-2.5 py-0.5 text-xs font-medium">
+                      <span>Merchant: {filters.counterparty}</span>
+                      <button
+                        onClick={() => setFilter('counterparty', '')}
+                        aria-label="Clear merchant filter"
+                        className="cursor-pointer hover:text-ink"
+                      >
+                        <X className="size-3" />
+                      </button>
+                    </span>
+                  )}
+                  {activeFilters > 0 && (
+                    <button
+                      type="button"
+                      className="font-medium text-brand hover:underline underline-offset-2 cursor-pointer text-xs"
+                      onClick={() => {
+                        setSearch('');
+                        setParams({}, { replace: true });
+                      }}
+                    >
+                      Reset filters
+                    </button>
+                  )}
+                </div>
               </div>
             )}
           </div>
-        )}
-      </Card>
 
-      {editing && <TransactionModal open onClose={() => setEditing(null)} transaction={editing === 'new' ? null : editing} />}
+          {/* Bulk Selection Action Bar */}
+          {selected.size > 0 && (
+            <div className="sticky top-14 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-line bg-surface-raised px-4 py-2.5 lg:top-0 animate-in fade-in">
+              <div className="flex items-center gap-3">
+                <span className="text-xs font-semibold text-brand px-2 py-0.5 rounded bg-brand-subtle border border-brand/20">
+                  {selected.size} selected
+                </span>
+                <div className="flex items-center gap-2">
+                  <Select
+                    aria-label="Set category for selected"
+                    className="h-8 w-52 text-xs"
+                    value=""
+                    onChange={(e) => e.target.value && void bulk('categorize', e.target.value)}
+                  >
+                    <option value="">Move to category…</option>
+                    <CategoryOptions categories={categories} />
+                  </Select>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    icon={<Trash2 className="size-3.5 text-danger" />}
+                    onClick={() => setConfirmDelete('bulk')}
+                  >
+                    Delete Selected
+                  </Button>
+                </div>
+              </div>
+              <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>
+                Cancel Selection
+              </Button>
+            </div>
+          )}
+
+          <div ref={listTop} className="scroll-mt-20" />
+          <ErrorNote error={query.error} />
+
+          {/* Main List Content */}
+          {query.isLoading ? (
+            <div className="space-y-3 p-4">
+              {Array.from({ length: 8 }, (_, i) => (
+                <Skeleton key={i} className="h-12 w-full rounded-lg" />
+              ))}
+            </div>
+          ) : rows.length === 0 ? (
+            <div className="p-8">
+              <Empty
+                icon={<Receipt className="size-8 text-ink-3" />}
+                title={
+                  activeFilters || filters.q
+                    ? 'No transactions match these filters'
+                    : 'No transactions yet'
+                }
+                body={
+                  activeFilters || filters.q
+                    ? 'Try clearing the search query or widening the date range.'
+                    : 'Add a manual entry or import a bank statement CSV to get started.'
+                }
+              />
+            </div>
+          ) : (
+            <div
+              className={clsx(
+                'transition-opacity divide-y divide-line',
+                query.isPlaceholderData && 'pointer-events-none opacity-60'
+              )}
+              aria-busy={query.isPlaceholderData}
+            >
+              {/* Select All on Page bar */}
+              <div className="flex items-center justify-between border-b border-line bg-surface-raised/30 px-4 py-2 text-xs text-ink-3">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    className="size-4 rounded border-line bg-surface text-brand focus:ring-brand accent-brand cursor-pointer"
+                    checked={allOnPageSelected}
+                    onChange={toggleAllOnPage}
+                    aria-label="Select all on this page"
+                  />
+                  <span>Select all {rows.length} transactions on this page</span>
+                </label>
+                {pagination && (
+                  <span className="font-mono text-[11px] text-ink-3">
+                    Page {pagination.page} of {pagination.totalPages}
+                  </span>
+                )}
+              </div>
+
+              {/* Day-grouped list */}
+              {groups.map(([date, txns, dailyDelta]) => (
+                <div key={date} className="relative">
+                  {/* Sticky Day Header with formatted date & daily net balance */}
+                  <div className="sticky top-14 z-10 flex items-center justify-between border-b border-line bg-surface/95 px-4 py-1.5 text-xs font-medium text-ink-3 backdrop-blur-md lg:top-0">
+                    <span className="font-semibold text-ink">{dateLabel(date, true)}</span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px]">Day net:</span>
+                      <Money
+                        amount={dailyDelta}
+                        currency={user?.baseCurrency}
+                        size="sm"
+                        tone={dailyDelta > 0 ? 'positive' : dailyDelta < 0 ? 'neutral' : 'neutral'}
+                        sign={dailyDelta > 0 ? 'always' : 'auto'}
+                        className="font-semibold"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Transactions within this date */}
+                  <div className="divide-y divide-line">
+                    {txns.map((t) => {
+                      const acc = accountById.get(t.accountId);
+                      return (
+                        <TransactionRow
+                          key={t.id}
+                          transaction={t}
+                          accountName={acc?.institution || acc?.name || 'Account'}
+                          currency={currencyOf(t)}
+                          selected={selected.has(t.id)}
+                          onToggleSelect={() => toggleSelect(t.id)}
+                          onOpenDetails={() => setEditing(t)}
+                          onRecategorizeClick={() => setRecategorizing(t)}
+                          onDeleteClick={() => setConfirmDelete(t)}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+
+              {/* Pagination footer */}
+              {pagination && (
+                <div className="border-t border-line bg-surface p-4">
+                  <Pagination
+                    page={pagination.page}
+                    pageSize={pagination.pageSize}
+                    total={pagination.total}
+                    onPage={goToPage}
+                    onPageSize={changePageSize}
+                    pageSizes={PAGE_SIZES}
+                    busy={query.isFetching}
+                  />
+                </div>
+              )}
+            </div>
+          )}
+        </Card>
+      )}
+
+      {/* Recategorize & Save Rule Modal */}
+      <RecategorizeRuleModal
+        open={!!recategorizing}
+        onClose={() => setRecategorizing(null)}
+        transaction={recategorizing}
+      />
+
+      {/* Edit/Create Transaction Modal */}
+      {editing && (
+        <TransactionModal
+          open
+          onClose={() => setEditing(null)}
+          transaction={editing === 'new' ? null : editing}
+        />
+      )}
+
+      {/* Transfer Modal */}
       {transfer && <TransferModal open onClose={() => setTransfer(false)} />}
+
+      {/* Delete Confirmation Dialog */}
       <ConfirmDialog
         open={!!confirmDelete}
         onClose={() => setConfirmDelete(null)}
         title={confirmDelete === 'bulk' ? `Delete ${selected.size} transactions?` : 'Delete transaction?'}
         body={
           confirmDelete === 'bulk'
-            ? 'This permanently removes the selected transactions. Transfers are removed on both sides.'
+            ? 'This permanently removes the selected transactions. Linked transfers will be removed on both sides.'
             : confirmDelete && typeof confirmDelete === 'object'
-              ? `“${confirmDelete.narration}” will be permanently removed${confirmDelete.transferGroupId ? ', along with the other side of this transfer' : ''}.`
-              : ''
+            ? `“${confirmDelete.narration}” will be permanently removed${
+                confirmDelete.transferGroupId ? ', along with the other side of this transfer' : ''
+              }.`
+            : ''
         }
         onConfirm={async () => {
           const target = confirmDelete;

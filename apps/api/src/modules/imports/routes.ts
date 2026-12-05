@@ -12,6 +12,7 @@ import { loadCompiledRules } from '../rules/routes.js';
 import { findHeaderRow, guessDateOrder, guessMapping, normalizeRows, parseCsvText, type ColumnMapping, type NormalizedRow, type RowError } from './csv.js';
 import axios from 'axios';
 import FormData from 'form-data';
+import { InvestmentReconciliationService } from '../investments/reconciliation.service.js';
 
 const MAX_ROWS = 20_000;
 const col = z.number().int().min(0).max(200).nullish();
@@ -194,9 +195,13 @@ export async function importRoutes(app: FastifyInstance) {
     );
     const fresh = normalized.filter((r) => !existing.has(r.dedupeHash));
 
+    // Reconcile incoming debit rows against internal Cowrywise investment sweeps (NDPR & double-counting prevention)
+    const { filteredRows: rowsToImport, reconciledCount } =
+      await InvestmentReconciliationService.reconcileIncomingRows(req.userId, fresh);
+
     const batch = await ImportBatch.create({ userId: req.userId, accountId: account._id, fileName: body.fileName ?? null });
     const rules = await loadCompiledRules(req.userId);
-    const docs = fresh.map((r) => {
+    const docs = rowsToImport.map((r) => {
       const categoryId = categorize(rules, r.narration, r.direction);
       return {
         userId: new Types.ObjectId(req.userId),
@@ -226,15 +231,16 @@ export async function importRoutes(app: FastifyInstance) {
         imported = err.insertedDocs?.length ?? err.result?.insertedCount ?? 0;
       }
     }
-    const duplicates = normalized.length - imported;
+    const duplicates = normalized.length - imported - reconciledCount;
     const categorized = docs.filter((d) => d.categoryId).length;
     await ImportBatch.updateOne({ _id: batch._id }, { imported, duplicates, failed: errors.length });
 
-    const dates = fresh.map((r) => r.date.getTime());
+    const dates = rowsToImport.map((r) => r.date.getTime());
     reply.code(201);
     return {
       batchId: String(batch._id),
       imported,
+      reconciledSweeps: reconciledCount,
       duplicates,
       failed: errors.length,
       errors: errors.slice(0, 20),

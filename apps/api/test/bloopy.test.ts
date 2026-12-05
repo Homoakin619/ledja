@@ -362,7 +362,7 @@ describe('bloopy toolkit import file', () => {
   it('matches the import DTO: string secrets, flat routes, no pagination, string/number types only', () => {
     expect(file.identifier).toBe('ledger');
     expect(file.secrets).toBe('');
-    expect(file.config).toHaveLength(10);
+    expect(file.config).toHaveLength(15);
     const search = file.config.find((r) => r.name === 'search_transactions')!;
     expect(Object.keys(search.parameters)).toEqual(['query', 'account', 'category', 'direction', 'from', 'to', 'minAmount', 'maxAmount']);
     expect(search.parameters.maxAmount).toMatchObject({ type: 'number', description: expect.stringContaining('Send 0 for no maximum') });

@@ -62,3 +62,8 @@ export const monthEnd = (month: string) => {
   const [y, m] = month.split('-').map(Number);
   return `${month}-${String(new Date(Date.UTC(y!, m!, 0)).getUTCDate()).padStart(2, '0')}`;
 };
+
+/** Compounded APY return projection per §8.3 of design spec */
+export function projectedValue(principal: number, apyPct: number, days: number) {
+  return principal * Math.pow(1 + apyPct / 100, days / 365);
+}

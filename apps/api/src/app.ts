@@ -21,13 +21,20 @@ import { categoryRoutes } from './modules/categories/routes.js';
 import { importRoutes } from './modules/imports/routes.js';
 import { insightRoutes } from './modules/insights/routes.js';
 import { ruleRoutes } from './modules/rules/routes.js';
+import { investmentRoutes } from './modules/investments/routes.js';
 import { transactionRoutes } from './modules/transactions/routes.js';
 import { publicWebhookRoutes, webhookRoutes } from './modules/webhooks/routes.js';
 import { registerAuthGuard } from './plugins/auth.js';
 
 export async function buildApp() {
   const app = Fastify({
-    logger: env.NODE_ENV === 'test' ? false : { level: isProd ? 'info' : 'debug', redact: ['req.headers.authorization', 'req.headers.cookie'] },
+    logger:
+      env.NODE_ENV === 'test'
+        ? false
+        : {
+            level: isProd ? 'info' : 'debug',
+            redact: ['req.headers.authorization', 'req.headers.cookie', 'req.body.bvn', 'body.bvn', 'bvn'],
+          },
     trustProxy: true,
     bodyLimit: 10 * 1024 * 1024, // statements can be large
   });
@@ -90,6 +97,7 @@ export async function buildApp() {
     await secured.register(insightRoutes, { prefix: '/insights' });
     await secured.register(tokenRoutes, { prefix: '/tokens' });
     await secured.register(assistantRoutes, { prefix: '/assistant' });
+    await secured.register(investmentRoutes, { prefix: '/investments' });
     await secured.register(webhookRoutes, { prefix: '/webhooks' });
   }, { prefix: '/api' });
 

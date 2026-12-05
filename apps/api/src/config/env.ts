@@ -60,6 +60,12 @@ const schema = z.object({
   AGENT_USER_REF: z.enum(['email', 'opaque']).default('email'),
   /** Public base URL of this API, used when generating tool definitions for external platforms. */
   PUBLIC_API_URL: z.string().optional().default(''),
+
+  // Cowrywise Embed Integration
+  WEALTH_PROVIDER: z.enum(['mock', 'cowrywise']).default('mock'),
+  COWRYWISE_CLIENT_ID: z.string().optional().default(''),
+  COWRYWISE_CLIENT_SECRET: z.string().optional().default(''),
+  COWRYWISE_BASE_URL: z.string().optional().default(''),
 });
 
 const parsed = schema.safeParse(process.env);

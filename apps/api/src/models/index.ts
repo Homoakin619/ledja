@@ -136,6 +136,12 @@ const transactionSchema = new Schema(
     dedupeHash: { type: String },
     /** True when a rule (not the user) chose the category. */
     autoCategorized: { type: Boolean, default: false },
+    /** True when this record is an automated internal investment sweep into Cowrywise. */
+    isInternalInvestmentSweep: { type: Boolean, default: false },
+    /** Linked proposal ID that triggered this internal sweep. */
+    linkedProposalId: { type: ObjectId, ref: 'InvestmentProposal', default: null },
+    /** External statement transaction linked/reconciled with this sweep. */
+    externalStatementTxId: { type: ObjectId, ref: 'Transaction', default: null },
   },
   opts,
 );
@@ -247,10 +253,19 @@ export const ImportBatch = mongoose.model('ImportBatch', importBatchSchema);
 
 // ─── Investments & Wealth Orchestration ──────────────────────────────────────
 
-export const KYC_STATUSES = ['UNVERIFIED', 'PENDING', 'VERIFIED'] as const;
+export const KYC_STATUSES = ['UNVERIFIED', 'PENDING_BVN', 'PENDING', 'VERIFIED', 'REJECTED'] as const;
 export const RISK_PROFILES = ['conservative', 'moderate', 'aggressive'] as const;
 export const ASSET_TYPES = ['mutual_fund', 'tbills', 'savings'] as const;
-export const PROPOSAL_STATUSES = ['PENDING', 'APPROVED', 'EXECUTED', 'REJECTED', 'FAILED'] as const;
+export const PROPOSAL_STATUSES = [
+  'PENDING',
+  'APPROVED_AWAITING_FUNDS',
+  'PARTIALLY_FUNDED',
+  'EXECUTING',
+  'EXECUTED',
+  'REJECTED',
+  'FAILED',
+  'EXPIRED',
+] as const;
 
 export type KycStatus = (typeof KYC_STATUSES)[number];
 export type RiskProfile = (typeof RISK_PROFILES)[number];
@@ -260,9 +275,15 @@ export type ProposalStatus = (typeof PROPOSAL_STATUSES)[number];
 const investmentProfileSchema = new Schema(
   {
     userId: { type: ObjectId, ref: 'User', required: true, unique: true, index: true },
-    cowrywiseAccountId: { type: String, default: null },
-    cowrywiseWalletIdNgn: { type: String, default: null },
+    cowrywiseAccountId: { type: String, default: null, index: true },
+    cowrywiseWalletIdNgn: { type: String, default: null, index: true },
+    virtualNubanAccountNumber: { type: String, default: null, index: true },
+    virtualNubanBankName: { type: String, default: null },
+    virtualNubanAccountName: { type: String, default: null },
+    cachedWalletBalanceNgn: { type: Number, default: 0 },
     kycStatus: { type: String, enum: KYC_STATUSES, default: 'UNVERIFIED' },
+    /** NDPR Compliance: Never store raw 11-digit BVN. Store masked last-4 only. */
+    bvnLast4: { type: String, default: null },
     riskProfile: { type: String, enum: RISK_PROFILES, default: 'conservative' },
     horizonMonths: { type: Number, default: 6 },
     hasEmergencyFund: { type: Boolean, default: false },
@@ -277,21 +298,55 @@ const investmentProposalSchema = new Schema(
     assetName: { type: String, required: true },
     assetType: { type: String, enum: ASSET_TYPES, required: true },
     proposedAmount: { type: Number, required: true, min: 0 },
+    executedAmount: { type: Number, default: null },
     currency: { type: String, enum: ['NGN', 'USD'], default: 'NGN' },
+    autoReinvest: { type: Boolean, default: true },
     projectedYieldPct: { type: Number, required: true },
     projectedReturnAmount: { type: Number, required: true },
     durationDays: { type: Number, required: true },
     fundingSourceCategory: { type: String, default: null },
     rationaleSummary: { type: String, required: true },
     status: { type: String, enum: PROPOSAL_STATUSES, default: 'PENDING' },
+    expiresAt: { type: Date, default: () => new Date(Date.now() + 72 * 60 * 60 * 1000) },
+    cowrywiseInvestmentId: { type: String, default: null },
+    cowrywiseProductCode: { type: String, default: null },
     executionRef: { type: String, default: null },
+    executedAt: { type: Date, default: null },
+    failureReason: { type: String, default: null },
   },
   opts,
 );
 investmentProposalSchema.index({ userId: 1, status: 1, createdAt: -1 });
+investmentProposalSchema.index({ expiresAt: 1 });
+
+const withdrawalIntentSchema = new Schema(
+  {
+    userId: { type: ObjectId, ref: 'User', required: true, index: true },
+    cowrywiseAccountId: { type: String, required: true },
+    reference: { type: String, required: true, unique: true, index: true },
+    bankId: { type: String, required: true },
+    amount: { type: Number, required: true },
+    currency: { type: String, default: 'NGN' },
+    status: { type: String, enum: ['PENDING', 'PROCESSING', 'SETTLED', 'CANCELLED', 'FAILED'], default: 'PENDING' },
+    settledAt: { type: Date, default: null },
+  },
+  opts,
+);
+
+const webhookEventLogSchema = new Schema(
+  {
+    eventId: { type: String, required: true, unique: true, index: true },
+    eventType: { type: String, required: true },
+    payload: { type: Schema.Types.Mixed, required: true },
+    processedAt: { type: Date, default: () => new Date() },
+  },
+  opts,
+);
 
 export const InvestmentProfile = mongoose.model('InvestmentProfile', investmentProfileSchema);
 export const InvestmentProposal = mongoose.model('InvestmentProposal', investmentProposalSchema);
+export const WithdrawalIntent = mongoose.model('WithdrawalIntent', withdrawalIntentSchema);
+export const WebhookEventLog = mongoose.model('WebhookEventLog', webhookEventLogSchema);
 
 type WithId<T> = T & { _id: Types.ObjectId; createdAt: Date; updatedAt: Date };
 export type UserDoc = WithId<InferSchemaType<typeof userSchema>>;
@@ -301,3 +356,9 @@ export type TransactionDoc = WithId<InferSchemaType<typeof transactionSchema>>;
 export type RuleDoc = WithId<InferSchemaType<typeof ruleSchema>>;
 export type InvestmentProfileDoc = WithId<InferSchemaType<typeof investmentProfileSchema>>;
 export type InvestmentProposalDoc = WithId<InferSchemaType<typeof investmentProposalSchema>>;
+export type WithdrawalIntentDoc = WithId<InferSchemaType<typeof withdrawalIntentSchema>>;
+export type WebhookEventLogDoc = WithId<InferSchemaType<typeof webhookEventLogSchema>>;
+
+export type InvestmentProfileHydratedDoc = import('mongoose').HydratedDocument<InferSchemaType<typeof investmentProfileSchema>>;
+export type InvestmentProposalHydratedDoc = import('mongoose').HydratedDocument<InferSchemaType<typeof investmentProposalSchema>>;
+export type WithdrawalIntentHydratedDoc = import('mongoose').HydratedDocument<InferSchemaType<typeof withdrawalIntentSchema>>;
