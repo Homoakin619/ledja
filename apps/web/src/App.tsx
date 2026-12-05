@@ -14,7 +14,18 @@ const Budgets = lazy(() => import('./pages/Budgets').then((m) => ({ default: m.B
 const Accounts = lazy(() => import('./pages/Accounts').then((m) => ({ default: m.Accounts })));
 const Import = lazy(() => import('./pages/Import').then((m) => ({ default: m.Import })));
 const Assistant = lazy(() => import('./pages/Assistant').then((m) => ({ default: m.Assistant })));
+const Investments = lazy(() => import('./pages/Investments').then((m) => ({ default: m.Investments })));
 const SettingsPage = lazy(() => import('./pages/Settings').then((m) => ({ default: m.Settings })));
+
+// V1 Redesign Pages (DESIGN.md)
+const V1Landing = lazy(() => import('./v1/pages/V1Landing').then((m) => ({ default: m.V1Landing })));
+const V1Dashboard = lazy(() => import('./v1/pages/V1Dashboard').then((m) => ({ default: m.V1Dashboard })));
+const V1Transactions = lazy(() => import('./v1/pages/V1Transactions').then((m) => ({ default: m.V1Transactions })));
+const V1Insights = lazy(() => import('./v1/pages/V1Insights').then((m) => ({ default: m.V1Insights })));
+const V1Investments = lazy(() => import('./v1/pages/V1Investments').then((m) => ({ default: m.V1Investments })));
+const V1Import = lazy(() => import('./v1/pages/V1Import').then((m) => ({ default: m.V1Import })));
+const V1Settings = lazy(() => import('./v1/pages/V1Settings').then((m) => ({ default: m.V1Settings })));
+const V1RootHandler = lazy(() => import('./v1/V1Root').then((m) => ({ default: m.V1RootHandler })));
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { user, ready } = useAuth();
@@ -56,10 +67,22 @@ export function App() {
         <Route path="transactions" element={<Suspense fallback={<PageLoader />}><Transactions /></Suspense>} />
         <Route path="insights" element={<Suspense fallback={<PageLoader />}><Insights /></Suspense>} />
         <Route path="budgets" element={<Suspense fallback={<PageLoader />}><Budgets /></Suspense>} />
+        <Route path="investments" element={<Suspense fallback={<PageLoader />}><Investments /></Suspense>} />
         <Route path="accounts" element={<Suspense fallback={<PageLoader />}><Accounts /></Suspense>} />
         <Route path="import" element={<Suspense fallback={<PageLoader />}><Import /></Suspense>} />
         <Route path="assistant" element={<Suspense fallback={<PageLoader />}><Assistant /></Suspense>} />
         <Route path="settings" element={<Suspense fallback={<PageLoader />}><SettingsPage /></Suspense>} />
+      </Route>
+
+      {/* V1 Redesign Routes (DESIGN.md) */}
+      <Route path="/v1/welcome" element={<Suspense fallback={<PageLoader />}><V1Landing /></Suspense>} />
+      <Route path="/v1" element={<Suspense fallback={<PageLoader />}><V1RootHandler /></Suspense>}>
+        <Route index element={<Suspense fallback={<PageLoader />}><V1Dashboard /></Suspense>} />
+        <Route path="transactions" element={<Suspense fallback={<PageLoader />}><V1Transactions /></Suspense>} />
+        <Route path="insights" element={<Suspense fallback={<PageLoader />}><V1Insights /></Suspense>} />
+        <Route path="investments" element={<Suspense fallback={<PageLoader />}><V1Investments /></Suspense>} />
+        <Route path="import" element={<Suspense fallback={<PageLoader />}><V1Import /></Suspense>} />
+        <Route path="settings" element={<Suspense fallback={<PageLoader />}><V1Settings /></Suspense>} />
       </Route>
       
       <Route path="*" element={<Navigate to="/" replace />} />

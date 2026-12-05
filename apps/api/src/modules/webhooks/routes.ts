@@ -1,7 +1,18 @@
 import type { FastifyPluginAsync } from 'fastify';
 import crypto from 'node:crypto';
 import { env } from '../../config/env.js';
-import { Account, Category, Rule, Transaction, User } from '../../models/index.js';
+import {
+  Account,
+  Category,
+  InvestmentProfile,
+  InvestmentProposal,
+  Rule,
+  Transaction,
+  User,
+  WebhookEventLog,
+} from '../../models/index.js';
+import { CowrywiseEmbedService, verifyCowrywiseWebhook } from '../investments/cowrywise.service.js';
+import { executeProposalNow } from '../investments/execution.service.js';
 import {
   DEFAULT_BANK_SENDERS,
   exchangeCodeForTokens,
@@ -287,6 +298,96 @@ export const publicWebhookRoutes: FastifyPluginAsync = async (app) => {
       },
       transaction,
     });
+  });
+
+  // C. Cowrywise Webhook Auto-Execution Endpoint
+  app.post('/cowrywise', async (req, reply) => {
+    const rawBody = typeof req.body === 'string' ? req.body : JSON.stringify(req.body ?? {});
+    const signature = req.headers['x-cowrywise-signature'] as string | undefined;
+
+    // Verify signature if client secret is configured and not in mock mode
+    if (env.COWRYWISE_CLIENT_SECRET && env.WEALTH_PROVIDER !== 'mock') {
+      const isValid = verifyCowrywiseWebhook(rawBody, signature, env.COWRYWISE_CLIENT_SECRET);
+      if (!isValid) {
+        return reply.code(401).send({ error: 'INVALID_SIGNATURE', message: 'Cowrywise webhook signature verification failed' });
+      }
+    }
+
+    const payload = (req.body ?? {}) as Record<string, any>;
+    const eventId = String(payload.event_id || payload.id || req.headers['x-event-id'] || crypto.randomUUID());
+    const eventType = String(payload.event || payload.event_type || 'unknown');
+
+    // Idempotency: Ignore duplicate event deliveries
+    const existingLog = await WebhookEventLog.findOne({ eventId });
+    if (existingLog) {
+      return reply.code(200).send({ ok: true, message: 'Duplicate event ignored', duplicate: true });
+    }
+
+    await WebhookEventLog.create({
+      eventId,
+      eventType,
+      payload,
+      processedAt: new Date(),
+    });
+
+    // Check for wallet funding event
+    if (eventType === 'wallet.funded' || eventType === 'deposit.successful' || eventType === 'transfer.success') {
+      const data = payload.data || {};
+      const walletId = data.wallet_id || payload.wallet_id;
+      const accountNumber = data.account_number || payload.account_number;
+      const amount = Number(data.amount || payload.amount || 0);
+      const newBalance = data.balance !== undefined ? Number(data.balance) : undefined;
+
+      const profile = await InvestmentProfile.findOne({
+        $or: [
+          ...(walletId ? [{ cowrywiseWalletIdNgn: walletId }] : []),
+          ...(accountNumber ? [{ virtualNubanAccountNumber: accountNumber }] : []),
+        ],
+      });
+
+      if (!profile) {
+        return reply.code(200).send({ ok: true, message: 'No matching investment profile for funded wallet' });
+      }
+
+      // Update wallet balance in memory and database
+      if (newBalance !== undefined) {
+        profile.cachedWalletBalanceNgn = newBalance;
+      } else {
+        profile.cachedWalletBalanceNgn = (profile.cachedWalletBalanceNgn || 0) + amount;
+      }
+      if (walletId) {
+        CowrywiseEmbedService.getMockProvider().setWalletBalance(walletId, profile.cachedWalletBalanceNgn);
+      }
+      await profile.save();
+
+      // Query awaiting proposals for this user (FIFO)
+      const awaitingProposals = await InvestmentProposal.find({
+        userId: profile.userId,
+        status: { $in: ['APPROVED_AWAITING_FUNDS', 'PARTIALLY_FUNDED'] },
+      }).sort({ createdAt: 1 });
+
+      const executed = [];
+      for (const proposal of awaitingProposals) {
+        if (profile.cachedWalletBalanceNgn >= proposal.proposedAmount) {
+          const execRes = await executeProposalNow(proposal, profile);
+          executed.push(execRes.proposal);
+        } else if (proposal.status === 'APPROVED_AWAITING_FUNDS' && profile.cachedWalletBalanceNgn >= 5000) {
+          proposal.status = 'PARTIALLY_FUNDED';
+          await proposal.save();
+        }
+      }
+
+      return reply.code(200).send({
+        ok: true,
+        event: eventType,
+        walletId: profile.cowrywiseWalletIdNgn,
+        newBalance: profile.cachedWalletBalanceNgn,
+        executedCount: executed.length,
+        executed,
+      });
+    }
+
+    return reply.code(200).send({ ok: true, message: `Ignored unhandled event: ${eventType}` });
   });
 };
 

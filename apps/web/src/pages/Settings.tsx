@@ -26,7 +26,7 @@ export function Settings() {
           value={tab}
           onChange={(t) => setParams({ tab: t }, { replace: true })}
           options={[
-            { value: 'autosync', label: '⚡ Real-Time Auto-Sync Hub' },
+            { value: 'autosync', label: 'Auto-Sync & Telemetry' },
             { value: 'profile', label: 'Profile' },
             { value: 'security', label: 'Security' },
             { value: 'categories', label: 'Categories' },

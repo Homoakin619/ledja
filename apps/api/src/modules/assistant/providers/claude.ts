@@ -3,6 +3,7 @@
  */
 import Anthropic from '@anthropic-ai/sdk';
 import { env } from '../../../config/env.js';
+import { InvestmentProfile, type InvestmentProfileDoc } from '../../../models/index.js';
 import { getTool, inputJsonSchema, runTool, TOOLS } from '../../agent/tools.js';
 import type { AssistantProvider, TurnContext } from './types.js';
 
@@ -27,6 +28,16 @@ How to work:
 - Say which period a figure covers ("in September", "on average across 9 months"). Use period "all" for long-run questions.
 - Amounts come in major units of the user's currency; format them like ₦125,000.
 - Loans received count as income in this app; point that out when borrowing inflates income. Money lent out is neither income nor spending.
+
+Investment & Wealth Orchestration:
+- When exploring investments or surplus deployment, you MUST strictly follow this 5-step sequence:
+  1. Call get_ledger_investable_surplus to calculate the deterministic safe monthly surplus and emergency fund readiness.
+  2. Inspect liquidity: if hasEmergencyFund is false (liquid balance < 3x fixed expenses), advise the user that emergency reserves take priority and restrict recommendations strictly to conservative, liquid instruments (Money Market Funds, Treasury Bills).
+  3. Call query_cowrywise_catalog to browse vetted SEC-regulated assets within their risk profile and liquidity gates.
+  4. Call simulate_investment_returns to compute future value and compound returns deterministically. NEVER calculate compound interest or yields via mental math.
+  5. Call create_investment_proposal to save a draft proposal requiring human review and authorization.
+- Zero LLM Math & Zero Hallucinated Yields: Every single rate, balance, and return figure must originate directly from tool output.
+- Zero Fiduciary Coercion: You are an analytical advisor. Never execute investments directly or pressure users into investments. The user retains sole authorization authority.
 
 How to answer:
 - Lead with the answer in one or two sentences, then the supporting numbers. Use short paragraphs, bullet lists, and a small table only when comparing several items.
@@ -101,13 +112,21 @@ export function createClaudeProvider(streamTurn: StreamTurn = defaultStreamTurn)
 
     async runTurn({ userId, conversation, message, emit, signal }: TurnContext) {
       const today = new Date().toISOString().slice(0, 10);
+      const profile = await InvestmentProfile.findOne({ userId }).lean<InvestmentProfileDoc>();
+      const riskProfile = profile?.riskProfile ?? 'conservative';
+      const kycStatus = profile?.kycStatus ?? 'UNVERIFIED';
+      const hasEmergencyFund = profile?.hasEmergencyFund ?? false;
+
       const messages: MessageParam[] = [
         ...trimIncomplete(conversation.messages as MessageParam[]),
         {
           role: 'user',
           content: [
             // Per-turn facts ride in the user turn so the system prompt stays byte-stable for caching.
-            { type: 'text', text: `${CONTEXT_TAG}Today is ${today}.</context>` },
+            {
+              type: 'text',
+              text: `${CONTEXT_TAG}Today is ${today}. User investment profile: riskProfile=${riskProfile}, kycStatus=${kycStatus}, hasEmergencyFund=${hasEmergencyFund}.</context>`,
+            },
             { type: 'text', text: message },
           ],
         },

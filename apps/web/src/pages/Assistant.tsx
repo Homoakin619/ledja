@@ -4,12 +4,12 @@ import {
   Activity,
   ArrowUp,
   Bot,
-  Check,
   ChevronRight,
   History,
   Loader2,
   MessageSquarePlus,
   Percent,
+  PiggyBank,
   Receipt,
   Repeat,
   Sparkles,
@@ -24,10 +24,14 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type Keyboard
 import Markdown from 'react-markdown';
 import { useSearchParams } from 'react-router';
 import remarkGfm from 'remark-gfm';
+import { InvestmentProposalModal } from '../components/InvestmentProposalModal';
+import { ProposalCard } from '../components/ProposalCard';
+import { ToolRunCard } from '../components/ToolRunCard';
 import { ConfirmDialog, Empty, IconButton, useToast } from '../components/ui';
 import { api, streamEvents } from '../lib/api';
 import { useAuth } from '../lib/auth';
-import type { AssistantEvent, ChatMessage, ConversationSummary } from '../lib/types';
+import { useInvestmentProfile, useProposals } from '../lib/investments';
+import type { AssistantEvent, ChatMessage, ConversationSummary, InvestmentProposal } from '../lib/types';
 
 interface ToolActivity {
   id: string;
@@ -72,6 +76,11 @@ const SUGGESTIONS = [
     title: 'Bank Charges Leakage',
     prompt: 'How much am I paying in bank charges and levies, and how can I reduce them?',
   },
+  {
+    icon: PiggyBank,
+    title: 'Surplus & Wealth Engine',
+    prompt: 'Calculate my safe investable surplus and recommend SEC-regulated mutual funds or treasury bills.',
+  },
 ];
 
 function useConversations() {
@@ -108,7 +117,7 @@ function ConversationList({
       <div className="p-3">
         <button
           onClick={onNew}
-          className="flex w-full items-center justify-center gap-2 rounded-xl bg-primary px-3 py-2.5 text-sm font-semibold text-on-primary shadow-xs transition-transform hover:scale-[1.02] active:scale-[0.98]"
+          className="flex w-full items-center justify-center gap-2 rounded-xl bg-brand text-on-brand px-3 py-2.5 text-sm font-semibold shadow-xs transition-transform hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
         >
           <MessageSquarePlus className="size-4" /> New Conversation
         </button>
@@ -149,26 +158,13 @@ function ConversationList({
 function ToolChips({ activity }: { activity: ToolActivity[] }) {
   if (!activity.length) return null;
   return (
-    <div className="mb-3 flex flex-wrap gap-1.5">
+    <div className="mb-3 space-y-1.5">
       {activity.map((a) => (
-        <span
+        <ToolRunCard
           key={a.id}
-          className={clsx(
-            'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition-all select-none',
-            a.status === 'running' && 'bg-primary/10 text-primary ring-1 ring-primary/20 animate-pulse',
-            a.status === 'done' && 'bg-good/10 text-good-text ring-1 ring-good/20',
-            a.status === 'error' && 'bg-critical/10 text-critical ring-1 ring-critical/20',
-          )}
-        >
-          {a.status === 'running' ? (
-            <Loader2 className="size-3 animate-spin" />
-          ) : a.status === 'done' ? (
-            <Check className="size-3 text-good" />
-          ) : (
-            <TriangleAlert className="size-3 text-critical" />
-          )}
-          {a.title}
-        </span>
+          label={a.title}
+          status={a.status}
+        />
       ))}
     </div>
   );
@@ -178,7 +174,7 @@ function Bubble({ m }: { m: LiveMessage }) {
   if (m.role === 'user') {
     return (
       <div className="flex justify-end">
-        <div className="max-w-[85%] rounded-2xl rounded-tr-xs bg-primary px-4 py-3 text-sm font-medium text-on-primary shadow-xs whitespace-pre-wrap">
+        <div className="max-w-[85%] rounded-2xl rounded-tr-xs bg-brand text-on-primary px-4 py-3 text-sm font-medium shadow-xs whitespace-pre-wrap">
           {m.text}
         </div>
       </div>
@@ -188,15 +184,15 @@ function Bubble({ m }: { m: LiveMessage }) {
   const thinking = m.live && !m.text && !activity.some((a) => a.status === 'running');
   return (
     <div className="flex gap-3">
-      <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-primary to-primary/80 text-on-primary shadow-2xs">
+      <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-xl bg-surface-raised border border-brand/20 text-brand shadow-xs">
         <Sparkles className="size-4" />
       </div>
-      <div className="min-w-0 flex-1 rounded-2xl rounded-tl-xs border border-line/60 bg-surface p-4 shadow-2xs">
+      <div className="min-w-0 flex-1 rounded-2xl rounded-tl-xs border border-line bg-surface p-4 shadow-xs">
         <ToolChips activity={activity} />
         {thinking && (
-          <div className="flex items-center gap-2 text-xs text-muted">
-            <Loader2 className="size-3.5 animate-spin" />
-            Analyzing financial data across accounts…
+          <div className="flex items-center gap-2 text-xs text-ink-3">
+            <Loader2 className="size-3.5 animate-spin text-brand" />
+            <span>Analyzing financial data across accounts…</span>
           </div>
         )}
         {m.text && (
@@ -234,6 +230,14 @@ export function Assistant() {
     queryFn: () => api<{ enabled: boolean; provider: { id: string; label: string; streaming: boolean } | null }>('/assistant/status'),
     staleTime: 300_000,
   });
+
+  const proposalsQuery = useProposals();
+  const profileQuery = useInvestmentProfile();
+  const [selectedProposal, setSelectedProposal] = useState<InvestmentProposal | null>(null);
+
+  const pendingProposals = (proposalsQuery.data ?? []).filter(
+    (p) => p.status === 'PENDING' || p.status === 'APPROVED_AWAITING_FUNDS' || p.status === 'PARTIALLY_FUNDED',
+  );
 
   useEffect(() => {
     if (!conversationId || busy) return;
@@ -343,9 +347,9 @@ export function Assistant() {
   const disabled = status.data && !status.data.enabled;
 
   return (
-    <div className="-mx-4 -mt-6 -mb-28 flex h-[calc(100dvh-57px-64px)] sm:-mx-6 lg:-mx-10 lg:-mt-10 lg:-mb-16 lg:h-dvh">
+    <div className="flex h-full w-full min-h-0 overflow-hidden">
       {/* Conversation history */}
-      <aside className="hidden w-64 shrink-0 border-r border-line bg-surface lg:block">
+      <aside className="hidden w-64 shrink-0 border-r border-line bg-surface lg:flex flex-col h-full min-h-0">
         <ConversationList activeId={conversationId} onSelect={setConversationId} onNew={newChat} onDelete={setDeleting} />
       </aside>
       {showHistory && (
@@ -370,14 +374,14 @@ export function Assistant() {
         </div>
       )}
 
-      <section className="flex min-w-0 flex-1 flex-col bg-surface/30">
-        <header className="flex items-center gap-3 border-b border-line bg-surface px-4 py-3 sm:px-6">
+      <section className="flex min-w-0 min-h-0 flex-1 flex-col h-full bg-surface/30 overflow-hidden">
+        <header className="flex items-center gap-3 border-b border-line bg-surface px-4 py-3 sm:px-6 shrink-0">
           <IconButton label="Conversations" className="lg:hidden" onClick={() => setShowHistory(true)}>
             <History className="size-4" />
           </IconButton>
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
-              <div className="flex size-6 items-center justify-center rounded-lg bg-primary text-on-primary">
+              <div className="flex size-6 items-center justify-center rounded-lg bg-brand text-on-brand">
                 <Sparkles className="size-3.5" />
               </div>
               <h1 className="text-base font-bold tracking-tight text-ink">Ledja Copilot</h1>
@@ -385,7 +389,7 @@ export function Assistant() {
                 <span className="size-1.5 rounded-full bg-good animate-ping" /> Real-Time Intelligence
               </span>
             </div>
-            <p className="truncate text-xs text-muted">
+            <p className="truncate text-xs text-ink-3">
               Reads transactions securely in-memory. Zero third-party retention.
               {status.data?.provider && <span className="hidden sm:inline"> · Powered by {status.data.provider.label}</span>}
             </p>
@@ -397,8 +401,8 @@ export function Assistant() {
           )}
         </header>
 
-        <div className="flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-6">
+        <div className="flex-1 min-h-0 overflow-y-auto">
+          <div className="mx-auto w-full max-w-3xl px-4 py-4 sm:px-6">
             {disabled ? (
               <Empty
                 icon={<Bot className="size-10 text-muted" />}
@@ -406,36 +410,36 @@ export function Assistant() {
                 body="Connect an AI provider or configure ANTHROPIC_API_KEY in your environment settings to unlock conversational intelligence."
               />
             ) : messages.length === 0 ? (
-              <div className="py-6 sm:py-10">
-                <div className="mb-8 text-center">
-                  <div className="mx-auto mb-4 flex size-14 items-center justify-center rounded-2xl bg-gradient-to-br from-primary to-primary/80 text-on-primary shadow-md">
-                    <Sparkles className="size-7" />
+              <div className="py-3 sm:py-5">
+                <div className="mb-5 text-center">
+                  <div className="mx-auto mb-2.5 flex size-11 items-center justify-center rounded-xl bg-brand text-on-brand shadow-sm">
+                    <Sparkles className="size-5" />
                   </div>
-                  <h2 className="text-2xl font-extrabold tracking-tight text-ink">
+                  <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight text-ink font-display">
                     Hello, {user?.name.split(' ')[0]} 👋
                   </h2>
-                  <p className="mx-auto mt-2 max-w-md text-sm text-ink-2">
+                  <p className="mx-auto mt-1 max-w-md text-xs sm:text-sm text-ink-2">
                     Ask me anything about your cash flow, recurring bills, bank charges, or savings potential.
                   </p>
                 </div>
 
-                <div className="grid gap-3 sm:grid-cols-2">
+                <div className="grid gap-2.5 sm:grid-cols-2">
                   {SUGGESTIONS.map((s) => {
                     const Icon = s.icon;
                     return (
                       <button
                         key={s.title}
                         onClick={() => void send(s.prompt)}
-                        className="group flex flex-col justify-between rounded-2xl border border-line bg-surface p-4 text-left shadow-2xs transition-all hover:border-primary/40 hover:bg-surface-2 hover:shadow-xs"
+                        className="group flex flex-col justify-between rounded-xl border border-line bg-surface p-3 text-left transition-all hover:border-brand/40 hover:bg-surface-raised cursor-pointer shadow-2xs"
                       >
                         <div>
-                          <div className="flex size-9 items-center justify-center rounded-xl bg-surface-2 group-hover:bg-primary/10 group-hover:text-primary transition-colors">
-                            <Icon className="size-4 text-ink-2 group-hover:text-primary" />
+                          <div className="flex size-7 items-center justify-center rounded-lg bg-surface-raised group-hover:bg-brand-subtle text-ink-2 group-hover:text-brand transition-colors">
+                            <Icon className="size-3.5" />
                           </div>
-                          <p className="mt-3 text-sm font-semibold text-ink group-hover:text-primary">{s.title}</p>
-                          <p className="mt-1 text-xs text-muted line-clamp-2">{s.prompt}</p>
+                          <p className="mt-2 text-xs font-bold text-ink group-hover:text-brand transition-colors">{s.title}</p>
+                          <p className="mt-0.5 text-[11px] text-ink-3 line-clamp-2 leading-relaxed">{s.prompt}</p>
                         </div>
-                        <div className="mt-3 flex items-center gap-1 text-xs font-semibold text-primary opacity-0 transition-opacity group-hover:opacity-100">
+                        <div className="mt-2 flex items-center gap-1 text-[11px] font-semibold text-brand opacity-0 transition-opacity group-hover:opacity-100">
                           Ask Copilot <ChevronRight className="size-3" />
                         </div>
                       </button>
@@ -454,8 +458,23 @@ export function Assistant() {
           </div>
         </div>
 
-        <form onSubmit={onSubmit} className="border-t border-line bg-surface px-4 py-3.5 sm:px-6">
-          <div className="mx-auto flex w-full max-w-3xl items-end gap-2 rounded-2xl bg-surface-2/60 p-2.5 ring-1 ring-ring focus-within:bg-surface focus-within:ring-2 focus-within:ring-primary shadow-xs">
+        {pendingProposals.length > 0 && (
+          <div className="border-t border-line/60 bg-surface/80 px-4 pt-3 pb-2 sm:px-6 shrink-0">
+            <div className="mx-auto w-full max-w-3xl space-y-2">
+              {pendingProposals.map((p) => (
+                <ProposalCard
+                  key={p.id}
+                  variant="inline"
+                  proposal={p}
+                  onReview={(prop) => setSelectedProposal(prop)}
+                />
+              ))}
+            </div>
+          </div>
+        )}
+
+        <form onSubmit={onSubmit} className="border-t border-line bg-surface px-4 py-3 sm:px-6 shrink-0">
+          <div className="mx-auto flex w-full max-w-3xl items-end gap-2 rounded-2xl bg-surface-raised p-2 border border-line focus-within:border-brand focus-within:ring-1 focus-within:ring-brand shadow-xs">
             <textarea
               ref={textarea}
               value={input}
@@ -466,14 +485,14 @@ export function Assistant() {
               disabled={!!disabled}
               placeholder={disabled ? 'Copilot unavailable' : 'Ask about your spending, recurring bills, budgets…'}
               aria-label="Message Ledja Copilot"
-              className="max-h-40 min-h-9 flex-1 resize-none bg-transparent px-3 py-1.5 text-sm text-ink outline-none placeholder:text-muted [field-sizing:content]"
+              className="max-h-40 min-h-9 flex-1 resize-none bg-transparent px-3 py-1.5 text-sm text-ink outline-none placeholder:text-ink-3 [field-sizing:content]"
             />
             {busy ? (
               <button
                 type="button"
                 onClick={() => abortRef.current?.abort()}
                 aria-label="Stop generation"
-                className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-surface text-ink shadow-2xs hover:bg-surface-2"
+                className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-surface text-ink shadow-2xs hover:bg-surface-raised cursor-pointer"
               >
                 <Square className="size-3.5 fill-current text-ink" />
               </button>
@@ -482,13 +501,13 @@ export function Assistant() {
                 type="submit"
                 disabled={!input.trim() || !!disabled}
                 aria-label="Send message"
-                className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary text-on-primary shadow-2xs transition-transform hover:scale-105 active:scale-95 disabled:opacity-30 disabled:hover:scale-100"
+                className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-brand text-on-brand shadow-2xs transition-transform hover:scale-105 active:scale-95 disabled:opacity-30 disabled:hover:scale-100 cursor-pointer"
               >
                 <ArrowUp className="size-4" />
               </button>
             )}
           </div>
-          <p className="mx-auto mt-2 max-w-3xl text-center text-[11px] text-muted">
+          <p className="mx-auto mt-2 max-w-3xl text-center text-[11px] text-ink-3">
             Ledja AI provides financial intelligence based on your transaction history. Always verify critical decisions.
           </p>
         </form>
@@ -500,6 +519,13 @@ export function Assistant() {
         title="Delete this conversation?"
         body={`"${deleting?.title}" will be permanently removed.`}
         onConfirm={() => void remove()}
+      />
+
+      <InvestmentProposalModal
+        open={!!selectedProposal}
+        proposal={selectedProposal}
+        onClose={() => setSelectedProposal(null)}
+        walletBalance={profileQuery.data?.profile?.cachedWalletBalanceNgn ?? 0}
       />
     </div>
   );

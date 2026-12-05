@@ -1,0 +1,154 @@
+@import "tailwindcss";
+
+@custom-variant light (&:where([data-theme="light"], [data-theme="light"] *));
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+:root, [data-theme="dark"] {
+  color-scheme: dark;
+  --c-canvas: #090D16;
+  --c-surface: #0F172A;
+  --c-surface-raised: #1E293B;
+  --c-surface-glass: rgba(15, 23, 42, 0.64);
+  --c-border: rgba(148, 163, 184, 0.12);
+  --c-border-strong: rgba(148, 163, 184, 0.24);
+  --c-text: #F8FAFC;
+  --c-text-secondary: #94A3B8;
+  --c-text-muted: #7B8AA0;
+  --c-brand: #10B981;
+  --c-brand-hover: #34D399;
+  --c-on-brand: #04130D;
+  --c-brand-text: #10B981;
+  --c-brand-subtle: rgba(16, 185, 129, 0.12);
+  --c-accent: #06B6D4;
+  --c-accent-subtle: rgba(6, 182, 212, 0.12);
+  --c-danger: #F43F5E;
+  --c-danger-subtle: rgba(244, 63, 94, 0.12);
+  --c-warning: #F59E0B;
+  --c-warning-subtle: rgba(245, 158, 11, 0.12);
+  --c-focus: #22D3EE;
+  --c-glow-emerald: rgba(16, 185, 129, 0.18);
+  --c-glow-cyan: rgba(6, 182, 212, 0.14);
+
+  /* Legacy bridges */
+  --page: var(--c-canvas);
+  --surface: var(--c-surface);
+  --surface-2: var(--c-surface-raised);
+  --ink: var(--c-text);
+  --ink-2: var(--c-text-secondary);
+  --muted: var(--c-text-muted);
+  --line: var(--c-border);
+  --axis: rgba(148, 163, 184, 0.16);
+  --ring: var(--c-border);
+  --primary: var(--c-brand);
+  --on-primary: var(--c-on-brand);
+  --series-income: var(--c-accent);
+  --series-expense: var(--c-danger);
+  --series-savings: var(--c-brand);
+  --series-compare: var(--c-text-secondary);
+  --good: var(--c-brand);
+  --good-text: var(--c-brand-text);
+  --critical: var(--c-danger);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --c-canvas: #F6F8FB;
+  --c-surface: #FFFFFF;
+  --c-surface-raised: #F1F5F9;
+  --c-surface-glass: rgba(255, 255, 255, 0.72);
+  --c-border: rgba(15, 23, 42, 0.10);
+  --c-border-strong: rgba(15, 23, 42, 0.20);
+  --c-text: #0F172A;
+  --c-text-secondary: #475569;
+  --c-text-muted: #64748B;
+  --c-brand: #047857;
+  --c-brand-hover: #065F46;
+  --c-on-brand: #FFFFFF;
+  --c-brand-text: #047857;
+  --c-brand-subtle: #ECFDF5;
+  --c-accent: #0E7490;
+  --c-accent-subtle: #ECFEFF;
+  --c-danger: #E11D48;
+  --c-danger-subtle: #FFF1F2;
+  --c-warning: #B45309;
+  --c-warning-subtle: #FFFBEB;
+  --c-focus: #0E7490;
+  --c-glow-emerald: rgba(16, 185, 129, 0.10);
+  --c-glow-cyan: rgba(6, 182, 212, 0.08);
+
+  /* Legacy bridges */
+  --page: var(--c-canvas);
+  --surface: var(--c-surface);
+  --surface-2: var(--c-surface-raised);
+  --ink: var(--c-text);
+  --ink-2: var(--c-text-secondary);
+  --muted: var(--c-text-muted);
+  --line: var(--c-border);
+  --axis: rgba(15, 23, 42, 0.12);
+  --ring: var(--c-border);
+  --primary: var(--c-brand);
+  --on-primary: var(--c-on-brand);
+  --series-income: var(--c-accent);
+  --series-expense: var(--c-danger);
+  --series-savings: var(--c-brand);
+  --series-compare: var(--c-text-secondary);
+  --good: var(--c-brand);
+  --good-text: var(--c-brand-text);
+  --critical: var(--c-danger);
+}
+
+@theme inline {
+  --color-canvas: var(--c-canvas);
+  --color-surface: var(--c-surface);
+  --color-raised: var(--c-surface-raised);
+  --color-glass: var(--c-surface-glass);
+  --color-line: var(--c-border);
+  --color-line-strong: var(--c-border-strong);
+  --color-ink: var(--c-text);
+  --color-ink-2: var(--c-text-secondary);
+  --color-ink-3: var(--c-text-muted);
+  --color-brand: var(--c-brand);
+  --color-brand-hover: var(--c-brand-hover);
+  --color-on-brand: var(--c-on-brand);
+  --color-brand-text: var(--c-brand-text);
+  --color-brand-subtle: var(--c-brand-subtle);
+  --color-accent: var(--c-accent);
+  --color-accent-subtle: var(--c-accent-subtle);
+  --color-danger: var(--c-danger);
+  --color-danger-subtle: var(--c-danger-subtle);
+  --color-warning: var(--c-warning);
+  --color-warning-subtle: var(--c-warning-subtle);
+  --color-focus: var(--c-focus);
+
+  /* Legacy mappings */
+  --color-page: var(--page);
+  --color-surface-2: var(--surface-2);
+  --color-muted: var(--muted);
+  --color-ring: var(--ring);
+  --color-primary: var(--primary);
+  --color-on-primary: var(--on-primary);
+  --color-income: var(--series-income);
+  --color-expense: var(--series-expense);
+  --color-savings: var(--series-savings);
+  --color-good: var(--good);
+  --color-good-text: var(--good-text);
+  --color-critical: var(--critical);
+
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", monospace;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 20px;
+
+  --shadow-overlay: 0 24px 64px -16px rgba(2, 6, 23, 0.6), 0 0 0 1px var(--c-border);
+  --shadow-glow-brand: 0 0 0 1px rgba(16, 185, 129, 0.35), 0 8px 32px -8px rgba(16, 185, 129, 0.35);
+
+  --breakpoint-sm: 640px;
+  --breakpoint-md: 768px;
+  --breakpoint-lg: 1024px;
+  --breakpoint-xl: 1280px;
+  --breakpoint-2xl: 1440px;
+}
