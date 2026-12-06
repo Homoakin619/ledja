@@ -11,9 +11,23 @@ import { Types } from 'mongoose';
 import { z } from 'zod';
 import { zodToJsonSchema } from 'zod-to-json-schema';
 import { toMajor } from '../../lib/money.js';
-import { Category, Transaction, User, type CategoryDoc, type UserDoc } from '../../models/index.js';
+import {
+  Category,
+  InvestmentProfile,
+  InvestmentProposal,
+  Transaction,
+  User,
+  type CategoryDoc,
+  type InvestmentProfileDoc,
+  type UserDoc,
+} from '../../models/index.js';
 import { listAccounts } from '../accounts/routes.js';
 import { getBudgets } from '../budgets/routes.js';
+import { CowrywiseEmbedService } from '../investments/cowrywise.service.js';
+import {
+  SurplusCalculatorService,
+  simulateInvestmentReturns,
+} from '../investments/surplus.service.js';
 import { getInsights } from '../insights/routes.js';
 import { buildFilter, categoryMap, filters as transactionFilters, withCategory } from '../transactions/routes.js';
 
@@ -285,6 +299,244 @@ export const TOOLS: readonly AgentTool[] = [
     run: async ({ userId }) => {
       const u = await User.findById(userId).lean<UserDoc>();
       return { name: u?.name ?? null, baseCurrency: u?.baseCurrency ?? 'NGN', today: new Date().toISOString().slice(0, 10) };
+    },
+  }),
+
+  define({
+    name: 'get_ledger_investable_surplus',
+    title: 'Calculating investable surplus',
+    description:
+      'Calculates the safe monthly investable surplus, fixed essential burn, discretionary burn, discretionary volatility (std dev), safety buffer, and emergency fund status from the user ledger over a 90-day window. Always run this first before exploring investments.',
+    input: z.object({
+      lookbackDays: z.number().int().min(30).max(365).default(90).describe('Lookback window in days (default 90).'),
+    }),
+    run: async ({ userId }, input) => {
+      const res = await SurplusCalculatorService.calculateForUser(userId, input.lookbackDays);
+      await InvestmentProfile.updateOne(
+        { userId: new Types.ObjectId(userId) },
+        { $set: { hasEmergencyFund: res.hasEmergencyFund } },
+        { upsert: true },
+      );
+      return res;
+    },
+  }),
+
+  define({
+    name: 'query_cowrywise_catalog',
+    title: 'Browsing Cowrywise investment catalog',
+    description:
+      'Queries SEC-compliant investment products from Cowrywise (Money Market Funds, Treasury Bills, Fixed Income, Balanced, Equity Funds, Locked Savings). Automatically enforces SEC suitability and emergency fund liquidity gates in code.',
+    input: z.object({
+      assetType: z.enum(['mutual_fund', 'tbills', 'savings']).optional().describe('Asset type filter: mutual_fund, tbills, or savings.'),
+      riskTier: z.enum(['conservative', 'moderate', 'aggressive']).optional().describe('Target risk tier.'),
+    }),
+    run: async ({ userId }, input) => {
+      const surplus = await SurplusCalculatorService.calculateForUser(userId);
+      let profile = await InvestmentProfile.findOne({ userId: new Types.ObjectId(userId) }).lean<InvestmentProfileDoc>();
+      if (!profile) {
+        profile = await InvestmentProfile.create({
+          userId: new Types.ObjectId(userId),
+          hasEmergencyFund: surplus.hasEmergencyFund,
+        });
+      }
+
+      const riskRank = { conservative: 0, moderate: 1, aggressive: 2 } as const;
+      const userRisk = profile.riskProfile ?? 'conservative';
+      const maxAllowedTier = surplus.hasEmergencyFund ? userRisk : 'conservative';
+      const maxAllowedRank = riskRank[maxAllowedTier];
+
+      if (input.riskTier && riskRank[input.riskTier] > maxAllowedRank) {
+        if (!surplus.hasEmergencyFund) {
+          throw new ToolInputError(
+            `SEC Suitability & Liquidity Gate: You currently do not have a 3-month emergency fund (liquid balance ₦${surplus.currentLiquidBalance.toLocaleString()} vs required ₦${(surplus.avgFixedBurn * 3).toLocaleString()}). Moderate and aggressive investments are blocked until emergency reserves are established. You may only query conservative, liquid assets (Money Market Funds, Treasury Bills, Locked Savings).`,
+          );
+        }
+        throw new ToolInputError(
+          `SEC Suitability Gate: The requested risk tier '${input.riskTier}' exceeds your configured risk profile ceiling ('${userRisk}'). Only conservative or moderate investments are permitted.`,
+        );
+      }
+
+      const allAssets = await CowrywiseEmbedService.getAssets(input.assetType);
+      const eligible = allAssets.filter((a) => {
+        if (riskRank[a.riskTier] > maxAllowedRank) return false;
+        if (input.riskTier && a.riskTier !== input.riskTier) return false;
+        if (!surplus.hasEmergencyFund && a.riskTier !== 'conservative') return false;
+        return true;
+      });
+
+      return {
+        userRiskProfile: userRisk,
+        effectiveMaxRiskTier: maxAllowedTier,
+        hasEmergencyFund: surplus.hasEmergencyFund,
+        totalEligibleAssets: eligible.length,
+        assets: eligible.map((a) => ({
+          assetCode: a.assetCode,
+          name: a.name,
+          description: a.description,
+          assetType: a.assetType,
+          riskTier: a.riskTier,
+          annualYieldPercent: a.annualYieldPercent,
+          durationDays: a.durationDays,
+          currency: a.currency,
+          minInvestmentAmount: a.minInvestmentAmount,
+        })),
+      };
+    },
+  }),
+
+  define({
+    name: 'simulate_investment_returns',
+    title: 'Simulating investment returns',
+    description:
+      'Calculates exact future value, total contributions, and compound interest earned using deterministic financial math. Never do mental math — always use this tool.',
+    input: z.object({
+      initialPrincipal: z.number().positive().describe('Initial lump-sum principal amount in Naira.'),
+      monthlyContribution: z.number().min(0).default(0).describe('Optional monthly contribution amount in Naira.'),
+      annualYieldPercent: z.number().positive().describe('Annual yield percentage (e.g. 16.5 for 16.5%). Must come from Cowrywise catalog.'),
+      durationDays: z.number().int().positive().describe('Investment tenor in days (e.g. 30, 91, 180, 365).'),
+    }),
+    run: async (_ctx, input) => {
+      return simulateInvestmentReturns(input);
+    },
+  }),
+
+  define({
+    name: 'create_investment_proposal',
+    title: 'Drafting investment proposal',
+    description:
+      'Creates a PENDING investment proposal for user review. Enforces the Working Capital Circuit Breaker (proposedAmount <= safeMonthlySurplus). Does NOT execute any transfer — writes a draft to the database requiring human authorization.',
+    input: z.object({
+      assetCode: z.string().describe('The asset code from the Cowrywise catalog, e.g. AST-MMF-STANBIC.'),
+      proposedAmount: z.number().positive().describe('Proposed investment amount in major currency units (Naira).'),
+      durationDays: z.number().int().positive().describe('Duration in days.'),
+      rationaleSummary: z.string().describe('Clear explanation of why this proposal fits the user’s cash flow and goals.'),
+      fundingSourceCategory: z.string().optional().describe('Optional discretionary category freeing up this capital.'),
+    }),
+    run: async ({ userId }, input) => {
+      const surplus = await SurplusCalculatorService.calculateForUser(userId);
+
+      // 0. Statement Freshness Check
+      if (surplus.isLedgerStale) {
+        throw new ToolInputError(
+          `Statement Freshness Gate: Your bank statement transaction history is ${surplus.daysSinceLastTransaction} days old (> 21 days). To protect your working capital, please upload an updated bank statement before creating an investment proposal.`,
+        );
+      }
+
+      // 1. Working Capital Circuit Breaker
+      if (input.proposedAmount > surplus.safeMonthlySurplus) {
+        throw new ToolInputError(
+          `Working Capital Circuit Breaker: Proposed investment amount (₦${input.proposedAmount.toLocaleString()}) exceeds your safe monthly surplus (₦${surplus.safeMonthlySurplus.toLocaleString()}). Maximum safe investment is ₦${surplus.safeMonthlySurplus.toLocaleString()}.`,
+        );
+      }
+
+      // 2. Validate asset in catalog
+      const assets = await CowrywiseEmbedService.getAssets();
+      const asset = assets.find((a) => a.assetCode === input.assetCode);
+      if (!asset) {
+        throw new ToolInputError(`Asset with code "${input.assetCode}" was not found in the Cowrywise catalog.`);
+      }
+
+      // 3. SEC suitability check
+      let profile = await InvestmentProfile.findOne({ userId: new Types.ObjectId(userId) }).lean<InvestmentProfileDoc>();
+      if (!profile) {
+        profile = await InvestmentProfile.create({
+          userId: new Types.ObjectId(userId),
+          hasEmergencyFund: surplus.hasEmergencyFund,
+        });
+      }
+      const riskRank = { conservative: 0, moderate: 1, aggressive: 2 } as const;
+      const userRisk = profile.riskProfile ?? 'conservative';
+
+      if (!surplus.hasEmergencyFund && asset.riskTier !== 'conservative') {
+        throw new ToolInputError(
+          `SEC Suitability Gate: Cannot create a proposal for a ${asset.riskTier} asset while emergency reserves are underfunded (< 3x fixed expenses). Please choose a conservative asset.`,
+        );
+      }
+      if (riskRank[asset.riskTier] > riskRank[userRisk]) {
+        throw new ToolInputError(
+          `SEC Suitability Gate: Asset risk tier '${asset.riskTier}' exceeds user risk profile ceiling '${userRisk}'.`,
+        );
+      }
+
+      // 4. Deterministic simulation
+      const sim = simulateInvestmentReturns({
+        initialPrincipal: input.proposedAmount,
+        annualYieldPercent: asset.annualYieldPercent,
+        durationDays: input.durationDays,
+      });
+
+      // 5. Save PENDING InvestmentProposal
+      const proposal = await InvestmentProposal.create({
+        userId: new Types.ObjectId(userId),
+        assetCode: asset.assetCode,
+        assetName: asset.name,
+        assetType: asset.assetType,
+        proposedAmount: input.proposedAmount,
+        currency: 'NGN',
+        projectedYieldPct: asset.annualYieldPercent,
+        projectedReturnAmount: sim.projectedInterestEarned,
+        durationDays: input.durationDays,
+        fundingSourceCategory: input.fundingSourceCategory ?? null,
+        rationaleSummary: input.rationaleSummary,
+        status: 'PENDING',
+        expiresAt: new Date(Date.now() + 72 * 60 * 60 * 1000),
+      });
+
+      return {
+        status: 'PROPOSAL_DRAFTED',
+        uiAction: 'RENDER_PROPOSAL_CARD',
+        proposalId: String(proposal._id),
+        details: {
+          id: String(proposal._id),
+          assetCode: proposal.assetCode,
+          assetName: proposal.assetName,
+          assetType: proposal.assetType,
+          proposedAmount: proposal.proposedAmount,
+          currency: proposal.currency,
+          projectedYieldPct: proposal.projectedYieldPct,
+          projectedReturnAmount: proposal.projectedReturnAmount,
+          durationDays: proposal.durationDays,
+          fundingSourceCategory: proposal.fundingSourceCategory,
+          rationaleSummary: proposal.rationaleSummary,
+          status: proposal.status,
+          projectedTotalBalance: sim.projectedTotalBalance,
+        },
+      };
+    },
+  }),
+
+  define({
+    name: 'get_user_investment_portfolio',
+    title: 'Fetching investment portfolio',
+    description:
+      'Retrieves the user’s active Cowrywise investment holdings, wallet balance, accrued returns, asset allocation breakdown, and liquidable investments.',
+    input: z.object({}),
+    run: async ({ userId }) => {
+      const profile = await InvestmentProfile.findOne({ userId: new Types.ObjectId(userId) }).lean<InvestmentProfileDoc>();
+      if (!profile || !profile.cowrywiseAccountId) {
+        return {
+          hasActivePortfolio: false,
+          message: 'No active Cowrywise investment account found. User must complete KYC onboarding to view portfolio.',
+          holdings: [],
+          walletBalance: 0,
+          totalPortfolioValue: 0,
+        };
+      }
+
+      const portfolio = await CowrywiseEmbedService.getUserPortfolio(
+        profile.cowrywiseAccountId,
+        profile.cowrywiseWalletIdNgn ?? undefined,
+      );
+
+      return {
+        hasActivePortfolio: true,
+        accountId: portfolio.accountId,
+        walletBalance: portfolio.walletBalance,
+        totalPortfolioValue: portfolio.totalPortfolioValue,
+        totalPrincipalInvested: portfolio.totalPrincipalInvested,
+        totalAccruedReturns: portfolio.totalAccruedReturns,
+        holdings: portfolio.holdings,
+      };
     },
   }),
 ];

@@ -53,6 +53,8 @@ export interface Transaction {
   importBatchId: string | null;
   autoCategorized: boolean;
   category: { id: string; name: string; color: string; icon: string; kind: CategoryKind } | null;
+  isInternalInvestmentSweep?: boolean;
+  linkedProposalId?: string | null;
 }
 
 export interface TransactionPage {
@@ -169,3 +171,133 @@ export interface ApiTokenInfo {
   expiresAt: string | null;
   createdAt: string;
 }
+
+export type KycStatus = 'UNVERIFIED' | 'PENDING' | 'VERIFIED' | 'FAILED';
+export type RiskProfile = 'conservative' | 'moderate' | 'aggressive';
+export type ProposalStatus =
+  | 'PENDING'
+  | 'APPROVED_AWAITING_FUNDS'
+  | 'PARTIALLY_FUNDED'
+  | 'EXECUTING'
+  | 'EXECUTED'
+  | 'REJECTED'
+  | 'FAILED'
+  | 'EXPIRED';
+
+export interface InvestmentProfile {
+  id: string;
+  userId: string;
+  cowrywiseAccountId?: string | null;
+  cowrywiseWalletIdNgn?: string | null;
+  virtualNubanAccountNumber?: string | null;
+  virtualNubanBankName?: string | null;
+  virtualNubanAccountName?: string | null;
+  cachedWalletBalanceNgn: number;
+  kycStatus: KycStatus;
+  bvnLast4?: string | null;
+  riskProfile: RiskProfile;
+  horizonMonths: number;
+  hasEmergencyFund: boolean;
+}
+
+export interface SurplusCalculation {
+  monthlyInflow: number;
+  avgFixedBurn: number;
+  avgDiscretionaryBurn: number;
+  totalBurn: number;
+  rawSurplus: number;
+  workingCapitalBuffer: number;
+  safeMonthlySurplus: number;
+  liquidBalance: number;
+  emergencyFundTarget: number;
+  hasEmergencyFund: boolean;
+  daysSinceLastTransaction: number;
+  isLedgerStale: boolean;
+  eligibleAssetClasses: ('mutual_fund' | 'tbills')[];
+  recommendationNote: string;
+}
+
+export interface InvestmentProposal {
+  id: string;
+  assetCode: string;
+  assetName: string;
+  assetType: 'mutual_fund' | 'tbills';
+  proposedAmount: number;
+  currency: string;
+  autoReinvest: boolean;
+  projectedYieldPct: number;
+  projectedReturnAmount: number;
+  durationDays: number;
+  fundingSourceCategory: string;
+  rationaleSummary: string;
+  status: ProposalStatus;
+  cowrywiseInvestmentId?: string | null;
+  cowrywiseProductCode?: string | null;
+  executionRef?: string | null;
+  executedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FundingInstructions {
+  bankName: string;
+  accountNumber: string;
+  accountName: string;
+  requiredAmount: number;
+  currentWalletBalance: number;
+  shortfallAmount: number;
+  currency: string;
+  note: string;
+}
+
+export interface ApproveProposalResult {
+  status: ProposalStatus;
+  uiAction?: 'DISPLAY_VIRTUAL_NUBAN_CARD' | 'OPEN_KYC_MODAL';
+  proposalId: string;
+  fundingInstructions?: FundingInstructions;
+  investment?: {
+    id: string;
+    assetCode: string;
+    productCode: string;
+    amount: number;
+    units: number;
+    currentValue: number;
+    status: string;
+    executedAt: string;
+  };
+  reconciledTxId?: string;
+  message?: string;
+}
+
+export interface PortfolioHolding {
+  id: string;
+  assetCode: string;
+  assetName: string;
+  units: number;
+  currentValue: number;
+  investedAmount: number;
+  returns: number;
+  returnsPercentage: number;
+  status: string;
+  createdAt?: string;
+}
+
+export interface PortfolioSummary {
+  hasActivePortfolio: boolean;
+  message?: string;
+  walletBalance: number;
+  totalPortfolioValue: number;
+  totalPrincipalInvested: number;
+  totalAccruedReturns: number;
+  holdings: PortfolioHolding[];
+}
+
+export interface WithdrawalIntent {
+  reference: string;
+  bankId: string;
+  amount: number;
+  currency: string;
+  status: 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'CANCELLED' | 'FAILED';
+  createdAt: string;
+}
+

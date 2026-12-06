@@ -4,10 +4,14 @@
   "workspaces": [
     "apps/*"
   ],
+  "dependencies": {
+    "dotenv": "^8.2.0",
+    "node-fetch": "^3.3.2"
+  },
   "scripts": {
-    "dev": "npm run dev --workspace=@ledger/api & npm run dev --workspace=@ledger/web",
-    "dev:worker": "cd apps/pdf-worker && uvicorn app:app --reload --port 8000",
-    "build": "npm run build --workspaces",
+    "dev": "node init && npm run dev --workspace=@ledger/api & npm run dev --workspace=@ledger/web",
+    "dev:worker": "node init && cd apps/pdf-worker && uvicorn app:app --reload --port 8000",
+    "build": "node init && npm run build --workspaces",
     "test": "npm test --workspace=@ledger/api",
     "db:seed": "npm run db:seed --workspace=@ledger/api",
     "db:indexes": "npm run db:indexes --workspace=@ledger/api",
